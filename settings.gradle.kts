@@ -23,4 +23,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Yuuka"
-include(":app", ":webapp")
+include(":app")

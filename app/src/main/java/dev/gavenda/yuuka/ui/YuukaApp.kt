@@ -64,8 +64,8 @@ import androidx.navigation3.ui.NavDisplay
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.auth.AuthManager
 import dev.gavenda.yuuka.auth.AuthState
-import dev.gavenda.yuuka.auth.decodeIdTokenClaims
 import dev.gavenda.yuuka.data.remote.ApiError
+import dev.gavenda.yuuka.data.remote.FirestoreStore
 import dev.gavenda.yuuka.domain.AmountVisibility
 import dev.gavenda.yuuka.domain.RailPreference
 import dev.gavenda.yuuka.repository.LedgerRepository
@@ -101,7 +101,6 @@ import org.koin.compose.koinInject
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.LaunchedEffect
-import dev.gavenda.yuuka.sync.Outbox
 
 /**
  * The signed-in app shell. Navigation follows the window, as the web app's does:
@@ -148,7 +147,7 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
 
     val authManager = koinInject<AuthManager>()
     val authState by authManager.authState.collectAsStateWithLifecycle()
-    val claims = (authState as? AuthState.Authenticated)?.credentials?.idToken?.let(::decodeIdTokenClaims)
+    val claims = (authState as? AuthState.Authenticated)?.claims
 
     val currentDestination = YuukaDestination.entries.firstOrNull { it.route == currentRoute }
     val brandName = stringResource(R.string.brand_name)
@@ -163,15 +162,12 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
     // Writes are local-first, so a save never fails for want of a connection —
     // but a figure that has not reached the server is worth saying so about,
     // and the count is the queue's own rather than a guess.
-    val outbox = koinInject<Outbox>()
-    val unsentChanges by outbox.unsentCount.collectAsStateWithLifecycle(initialValue = 0)
-    val isSending by outbox.syncing.collectAsStateWithLifecycle()
+    val firestore = koinInject<FirestoreStore>()
+    val unsentChanges by firestore.pendingWrites.collectAsStateWithLifecycle(initialValue = 0)
+    val isSending by firestore.syncing.collectAsStateWithLifecycle()
 
-    // A change the server refused. Local-first means the user is told late —
-    // when the batch lands, which may be a day later — but they are told, and
-    // the refresh that follows takes the row back off the screen.
-    LaunchedEffect(outbox) {
-        outbox.rejections.collect { message -> snackbarHostState.showSnackbar(message) }
+    LaunchedEffect(firestore) {
+        firestore.rejections.collect { message -> snackbarHostState.showSnackbar(message) }
     }
 
     // Navigation follows the window's width class rather than a width of our own. Compact, a phone held

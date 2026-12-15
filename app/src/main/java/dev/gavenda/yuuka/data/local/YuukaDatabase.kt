@@ -6,10 +6,9 @@ import dev.gavenda.yuuka.data.local.dao.*
 import dev.gavenda.yuuka.data.local.entity.*
 
 /**
- * Room is the app's single source of truth for the UI: every screen observes
- * a `Flow` from here, and repositories sync it from the network on load and
- * after every mutation. This is what keeps the last-seen ledger on screen
- * immediately, offline or not, while a sync is in flight.
+ * Room is the app's fast local reactive store: every screen observes Flows from
+ * here, while Cloud Firestore is the cloud source of truth synced via
+ * [dev.gavenda.yuuka.data.remote.FirestoreStore].
  */
 @Database(
     entities = [
@@ -18,6 +17,7 @@ import dev.gavenda.yuuka.data.local.entity.*
         CategoryEntity::class,
         TagEntity::class,
         SettingsEntity::class,
+        TransferEntity::class,
         TransactionEntity::class,
         TransactionTagEntity::class,
         BudgetEntity::class,
@@ -29,20 +29,12 @@ import dev.gavenda.yuuka.data.local.entity.*
         SecurityEntity::class,
         TradeEntity::class,
         StockPriceEntity::class,
+        StockPriceGapEntity::class,
+        FundProviderEntity::class,
     ],
-    // 8: categories lost `appliesTo`, its meaning folded into `kind`.
-    // 9: offline-first. Nothing here changed shape — the unsent queue lives in
-    // `OutboxDatabase`, deliberately apart, because this one falls back to a
-    // destructive migration and that is exactly what a queue must not do.
-    // 10: accounts gained `bank`, a preset bank's key.
-    // 11: tags gained `total`, what their transactions come to.
-    // 12: PSE investments: securities, trades and their daily closes.
-    // 13: securities gained `logoUrl`, the company's logo on PSE Edge.
-    // 15: UITFs: securities gained `kind`, `provider` and `classification`; trades
-    // hold `units` (ten-thousandths) and a fund's `gross` in place of `shares`.
-    // 16: ETFs: securities gained `currency` and `exchange`.
-    // 17: transactions gained `feeTransferId`, the transfer a fee was paid for.
-    version = 17,
+    // 18: Firebase migration — added `transfers`, `stock_price_gaps`, `fund_providers`,
+    // transaction `source`, security metadata, and normalized budget/income-plan tables.
+    version = 18,
     exportSchema = true,
 )
 abstract class YuukaDatabase : RoomDatabase() {
@@ -51,6 +43,7 @@ abstract class YuukaDatabase : RoomDatabase() {
     abstract fun categoryDao(): CategoryDao
     abstract fun tagDao(): TagDao
     abstract fun settingsDao(): SettingsDao
+    abstract fun transferDao(): TransferDao
     abstract fun transactionDao(): TransactionDao
     abstract fun budgetDao(): BudgetDao
     abstract fun incomePlanDao(): IncomePlanDao

@@ -20,22 +20,19 @@ material3 = "1.5.0-rc01"
 materialAdaptive = "1.4.0-alpha03"
 # View-system Material library, here only for Theme.Material3.DayNight (the window/splash theme).
 material = "1.14.0"
-auth0 = "4.3.0"
 nav3 = "1.2.1"
 lifecycleViewmodelNav3 = "2.11.0"
 koin = "4.2.2"
 room = "3.0.3"
-retrofit = "3.0.0"
-retrofitKotlinxSerializationConverter = "1.0.0"
 kotlinxSerializationJson = "1.12.0"
 okhttp = "5.5.1"
 coil = "3.6.3"
-# Firebase Cloud Messaging: how the app is told that the web app (or another
-# device) changed something, so it refetches only what moved.
-firebaseBom = "35.1.0"
+# Firebase Auth & Cloud Firestore (Spark free tier): user authentication and cloud sync.
+firebaseBom = "35.3.0"
 googleServices = "4.5.0"
-# Runs the outbox flush on a network constraint, so a queue built offline is
-# sent as soon as there is a connection — with or without the app open.
+credentials = "1.6.0"
+googleid = "1.2.1"
+# Runs periodic background jobs (due subscriptions, market prices) with a network constraint.
 work = "2.12.0"
 coroutinesPlayServices = "1.11.0"
 materialKolor = "6.0.0"
@@ -64,11 +61,8 @@ androidx-navigation3-ui = { group = "androidx.navigation3", name = "navigation3-
 androidx-lifecycle-viewmodel-navigation3 = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-navigation3", version.ref = "lifecycleViewmodelNav3" }
 androidx-room-runtime = { group = "androidx.room3", name = "room3-runtime", version.ref = "room" }
 androidx-room-compiler = { group = "androidx.room3", name = "room3-compiler", version.ref = "room" }
-auth0-android = { group = "com.auth0.android", name = "auth0", version.ref = "auth0" }
 koin-android = { group = "io.insert-koin", name = "koin-android", version.ref = "koin" }
 koin-androidx-compose = { group = "io.insert-koin", name = "koin-androidx-compose", version.ref = "koin" }
-retrofit = { group = "com.squareup.retrofit2", name = "retrofit", version.ref = "retrofit" }
-retrofit-kotlinx-serialization-converter = { group = "com.jakewharton.retrofit", name = "retrofit2-kotlinx-serialization-converter", version.ref = "retrofitKotlinxSerializationConverter" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 okhttp-logging-interceptor = { group = "com.squareup.okhttp3", name = "logging-interceptor", version.ref = "okhttp" }
@@ -79,7 +73,11 @@ androidx-compose-material3-adaptive = { group = "androidx.compose.material3.adap
 androidx-compose-material3-adaptive-layout = { group = "androidx.compose.material3.adaptive", name = "adaptive-layout", version.ref = "materialAdaptive" }
 androidx-compose-material3-adaptive-navigation3 = { group = "androidx.compose.material3.adaptive", name = "adaptive-navigation3", version.ref = "materialAdaptive" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
-firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
+firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
+firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
+androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
+androidx-credentials-play-services-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
+googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 androidx-work-runtime = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
 # Turns the Firebase SDK's Task into something a coroutine can await.
 kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "coroutinesPlayServices" }

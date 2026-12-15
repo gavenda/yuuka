@@ -1,0 +1,755 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Yuuka Personal Finance - Spark Tier)
+// ===============================================================
+//
+// All user data is strictly scoped under /users/{userId} and accessible
+// only by the authenticated owner (request.auth.uid == userId).
+// All monetary amounts are signed/unsigned integer minor units (e.g., centavos).
+// All timestamps are ISO-8601 strings (1..64 chars).
+//
+// 1. Document: /users/{userId}
+//    Access: get, create, update (no list, no delete)
+//    Fields (exact keys):
+//      - displayCurrency: string (3 uppercase ASCII letters, ^[A-Z]{3}$)
+//      - budgetMode: string ('fixed' | 'monthly')
+//      - defaultAccountId: string (1..100) | null
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//
+// 2. Collection: /users/{userId}/config/{configId}
+//    Document ID: 'roundUpRule' only
+//    Access: get, create, update (no list, no delete)
+//    Fields (exact keys):
+//      - enabled: bool
+//      - roundTo: int (> 0)
+//      - destinationAccountId: string (1..100) | null
+//      - categoryId: string (1..100) | null
+//      - createdAt: string (1..64) | null
+//      - updatedAt: string (1..64) | null
+//
+// 3. Collection: /users/{userId}/accountTypes/{typeId}
+//    Access: read, create, update, delete
+//    Fields (exact keys):
+//      - name: string (1..100)
+//      - sortOrder: int
+//      - archived: bool
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//
+// 4. Collection: /users/{userId}/accounts/{accountId}
+//    Access: read, create, update, delete
+//    Fields (exact keys):
+//      - name: string (1..100)
+//      - typeId: string (1..100)
+//      - currency: string (3 uppercase ASCII letters, ^[A-Z]{3}$)
+//      - logoUrl: string (^https?://.*, <= 2048) | null
+//      - logoInvertDark: bool
+//      - bank: string (1..50) | null
+//      - roundUpSource: bool
+//      - startingBalance: int
+//      - archived: bool
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//
+// 5. Collection: /users/{userId}/categories/{categoryId}
+//    Access: read, create; update & delete denied if resource.data.system != null
+//    Fields (exact keys):
+//      - name: string (1..100)
+//      - kind: string ('income' | 'expense' | 'transfer')
+//      - color: string (^#[0-9a-fA-F]{6}$)
+//      - sortOrder: int
+//      - archived: bool
+//      - parentId: string (1..100, != categoryId) | null
+//      - system: string ('investments' | 'investment_income') | null (immutable on update)
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//
+// 6. Collection: /users/{userId}/tags/{tagId}
+//    Access: read, create, update, delete
+//    Fields (exact keys):
+//      - name: string (1..100)
+//      - color: string (^#[0-9a-fA-F]{6}$)
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//
+// 7. Collection: /users/{userId}/transfers/{transferId}
+//    Access: read, create, delete (no update)
+//    Fields (exact keys):
+//      - kind: string ('manual' | 'round_up')
+//      - createdAt: string (1..64, immutable)
+//
+// 8. Collection: /users/{userId}/transactions/{transactionId}
+//    Access: read, create, update, delete
+//    Fields (exact keys):
+//      - accountId: string (1..100)
+//      - categoryId: string (1..100) | null
+//      - amount: int (!= 0)
+//      - occurredOn: string (YYYY-MM-DD)
+//      - occurredTime: string (HH:MM) | null
+//      - payee: string (0..200)
+//      - notes: string (0..1000)
+//      - transferId: string (1..100) | null
+//      - feeTransferId: string (1..100) | null
+//      - source: string ('manual' | 'subscription' | 'round_up')
+//      - tagIds: list of string IDs (<= 10 items, each string 1..100)
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//    Invariants:
+//      - source == 'subscription' => occurredTime == null
+//      - source == 'round_up' => transferId != null
+//
+// 9. Collection: /users/{userId}/budgets/{budgetId}
+//    Access: read, create, update, delete
+//    Fields (exact keys):
+//      - categoryId: string (1..100)
+//      - month: string (YYYY-MM) | null
+//      - amount: int (>= 0)
+//      - percentBp: int (0..10000) | null
+//      - createdAt: string (1..64, immutable on update)
+//      - updatedAt: string (1..64)
+//    Invariants:
+//      - percentBp == null || amount == 0
+//
+// 10. Collection: /users/{userId}/incomePlans/{planId}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - month: string (YYYY-MM) | null
+//       - amount: int (>= 0)
+//       - mode: string ('fixed' | 'gross')
+//       - grossAmount: int (>= 0) | null
+//       - createdAt: string (1..64, immutable on update)
+//       - updatedAt: string (1..64)
+//     Invariants:
+//       - (mode == 'gross') == (grossAmount != null)
+//
+// 11. Collection: /users/{userId}/subscriptions/{subscriptionId}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - accountId: string (1..100)
+//       - categoryId: string (1..100) | null
+//       - amount: int (!= 0)
+//       - payee: string (1..200)
+//       - notes: string (0..1000)
+//       - startOn: string (YYYY-MM-DD)
+//       - dayOfMonth: int (1..31)
+//       - nextRunOn: string (YYYY-MM-DD)
+//       - lastRunOn: string (YYYY-MM-DD) | null
+//       - enabled: bool
+//       - createdAt: string (1..64, immutable on update)
+//       - updatedAt: string (1..64)
+//
+// 12. Collection: /users/{userId}/payees/{payeeId}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - payee: string (1..200)
+//       - kind: string ('expense' | 'income' | 'transfer')
+//       - accountId: string (1..100) | null
+//       - toAccountId: string (1..100) | null
+//       - categoryId: string (1..100) | null
+//       - notes: string (0..1000)
+//       - usedCount: int (>= 1)
+//       - lastUsedAt: string (1..64)
+//       - createdAt: string (1..64, immutable on update)
+//       - updatedAt: string (1..64)
+//
+// 13. Collection: /users/{userId}/trades/{tradeId}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - accountId: string (1..100)
+//       - symbol: string (1..20)
+//       - kind: string ('buy' | 'sell' | 'dividend')
+//       - occurredOn: string (YYYY-MM-DD)
+//       - occurredTime: string (HH:MM) | null
+//       - unitsE4: int (> 0)
+//       - priceE4: int (> 0)
+//       - gross: int (> 0) | null
+//       - fees: int (>= 0)
+//       - transactionId: string (1..100)
+//       - createdAt: string (1..64, immutable on update)
+//       - updatedAt: string (1..64)
+//
+// 14. Collection: /users/{userId}/market/{docId}
+//     Document IDs: 'stocks' | 'funds' | 'etfs' | 'fundProviders'
+//     Access: get, create, update (no list, no delete)
+//     Fields (exact keys):
+//       - items: list (<= 2000 items)
+//       - updatedAt: string (1..64)
+//
+// 15. Collection: /users/{userId}/priceHistory/{symbol}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - prices: map (<= 10000 entries)
+//       - gaps: list (<= 5000 items)
+//       - updatedAt: string (1..64)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasExactFields(data, fields) {
+      return data.keys().hasAll(fields) && data.keys().hasOnly(fields);
+    }
+
+    function isCreatedAtUnchanged() {
+      return request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() >= 1 && val.size() <= maxLen;
+    }
+
+    function isBoundedString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isNullableNonEmptyString(val, maxLen) {
+      return val == null || isNonEmptyString(val, maxLen);
+    }
+
+    function isId(val) {
+      return isNonEmptyString(val, 100);
+    }
+
+    function isNullableId(val) {
+      return val == null || isId(val);
+    }
+
+    function isTimestampString(val) {
+      return isNonEmptyString(val, 64);
+    }
+
+    function isNullableTimestampString(val) {
+      return val == null || isTimestampString(val);
+    }
+
+    function isCurrency(val) {
+      return val is string && val.size() == 3 && val.matches('^[A-Z]{3}$');
+    }
+
+    function isHexColor(val) {
+      return val is string && val.size() == 7 && val.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isDateString(val) {
+      return val is string &&
+        val.size() == 10 &&
+        val.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function isNullableDateString(val) {
+      return val == null || isDateString(val);
+    }
+
+    function isMonthString(val) {
+      return val is string &&
+        val.size() == 7 &&
+        val.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+
+    function isNullableMonthString(val) {
+      return val == null || isMonthString(val);
+    }
+
+    function isTimeString(val) {
+      return val is string &&
+        val.size() == 5 &&
+        val.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$');
+    }
+
+    function isNullableTimeString(val) {
+      return val == null || isTimeString(val);
+    }
+
+    function isNullableHttpUrl(val) {
+      return val == null || (
+        val is string &&
+        val.size() <= 2048 &&
+        val.matches('^https?://.*')
+      );
+    }
+
+    // Deep inspection for transaction tagIds (<= 10 non-empty string IDs)
+    function isValidTagIds(tagIds) {
+      return tagIds is list &&
+        tagIds.size() <= 10 &&
+        (tagIds.size() < 1 || isId(tagIds[0])) &&
+        (tagIds.size() < 2 || isId(tagIds[1])) &&
+        (tagIds.size() < 3 || isId(tagIds[2])) &&
+        (tagIds.size() < 4 || isId(tagIds[3])) &&
+        (tagIds.size() < 5 || isId(tagIds[4])) &&
+        (tagIds.size() < 6 || isId(tagIds[5])) &&
+        (tagIds.size() < 7 || isId(tagIds[6])) &&
+        (tagIds.size() < 8 || isId(tagIds[7])) &&
+        (tagIds.size() < 9 || isId(tagIds[8])) &&
+        (tagIds.size() < 10 || isId(tagIds[9]));
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in both create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasExactFields(data, [
+          'displayCurrency',
+          'budgetMode',
+          'defaultAccountId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isCurrency(data.displayCurrency) &&
+        data.budgetMode is string && data.budgetMode in ['fixed', 'monthly'] &&
+        isNullableId(data.defaultAccountId) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidRoundUpRule(data) {
+      return hasExactFields(data, [
+          'enabled',
+          'roundTo',
+          'destinationAccountId',
+          'categoryId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.roundTo is int && data.roundTo > 0 &&
+        isNullableId(data.destinationAccountId) &&
+        isNullableId(data.categoryId) &&
+        isNullableTimestampString(data.createdAt) &&
+        isNullableTimestampString(data.updatedAt);
+    }
+
+    function isValidAccountType(data) {
+      return hasExactFields(data, [
+          'name',
+          'sortOrder',
+          'archived',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.name, 100) &&
+        data.sortOrder is int &&
+        data.archived is bool &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidAccount(data) {
+      return hasExactFields(data, [
+          'name',
+          'typeId',
+          'currency',
+          'logoUrl',
+          'logoInvertDark',
+          'bank',
+          'roundUpSource',
+          'startingBalance',
+          'archived',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.name, 100) &&
+        isId(data.typeId) &&
+        isCurrency(data.currency) &&
+        isNullableHttpUrl(data.logoUrl) &&
+        data.logoInvertDark is bool &&
+        isNullableNonEmptyString(data.bank, 50) &&
+        data.roundUpSource is bool &&
+        data.startingBalance is int &&
+        data.archived is bool &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidCategory(data, categoryId) {
+      return hasExactFields(data, [
+          'name',
+          'kind',
+          'color',
+          'sortOrder',
+          'archived',
+          'parentId',
+          'system',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.name, 100) &&
+        data.kind is string && data.kind in ['income', 'expense', 'transfer'] &&
+        isHexColor(data.color) &&
+        data.sortOrder is int &&
+        data.archived is bool &&
+        isNullableId(data.parentId) &&
+        data.parentId != categoryId &&
+        (data.system == null || (data.system is string && data.system in ['investments', 'investment_income'])) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidTag(data) {
+      return hasExactFields(data, [
+          'name',
+          'color',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.name, 100) &&
+        isHexColor(data.color) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidTransfer(data) {
+      return hasExactFields(data, [
+          'kind',
+          'createdAt'
+        ]) &&
+        data.kind is string && data.kind in ['manual', 'round_up'] &&
+        isTimestampString(data.createdAt);
+    }
+
+    function isValidTransaction(data) {
+      return hasExactFields(data, [
+          'accountId',
+          'categoryId',
+          'amount',
+          'occurredOn',
+          'occurredTime',
+          'payee',
+          'notes',
+          'transferId',
+          'feeTransferId',
+          'source',
+          'tagIds',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isId(data.accountId) &&
+        isNullableId(data.categoryId) &&
+        data.amount is int && data.amount != 0 &&
+        isDateString(data.occurredOn) &&
+        isNullableTimeString(data.occurredTime) &&
+        isBoundedString(data.payee, 200) &&
+        isBoundedString(data.notes, 1000) &&
+        isNullableId(data.transferId) &&
+        isNullableId(data.feeTransferId) &&
+        data.source is string && data.source in ['manual', 'subscription', 'round_up'] &&
+        isValidTagIds(data.tagIds) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt) &&
+        // Business logic invariants
+        (data.source != 'subscription' || data.occurredTime == null) &&
+        (data.source != 'round_up' || data.transferId != null);
+    }
+
+    function isValidBudget(data) {
+      return hasExactFields(data, [
+          'categoryId',
+          'month',
+          'amount',
+          'percentBp',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isId(data.categoryId) &&
+        isNullableMonthString(data.month) &&
+        data.amount is int && data.amount >= 0 &&
+        (data.percentBp == null || (data.percentBp is int && data.percentBp >= 0 && data.percentBp <= 10000)) &&
+        (data.percentBp == null || data.amount == 0) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidIncomePlan(data) {
+      return hasExactFields(data, [
+          'month',
+          'amount',
+          'mode',
+          'grossAmount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNullableMonthString(data.month) &&
+        data.amount is int && data.amount >= 0 &&
+        data.mode is string && data.mode in ['fixed', 'gross'] &&
+        (data.grossAmount == null || (data.grossAmount is int && data.grossAmount >= 0)) &&
+        ((data.mode == 'gross') == (data.grossAmount != null)) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidSubscription(data) {
+      return hasExactFields(data, [
+          'accountId',
+          'categoryId',
+          'amount',
+          'payee',
+          'notes',
+          'startOn',
+          'dayOfMonth',
+          'nextRunOn',
+          'lastRunOn',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isId(data.accountId) &&
+        isNullableId(data.categoryId) &&
+        data.amount is int && data.amount != 0 &&
+        isNonEmptyString(data.payee, 200) &&
+        isBoundedString(data.notes, 1000) &&
+        isDateString(data.startOn) &&
+        data.dayOfMonth is int && data.dayOfMonth >= 1 && data.dayOfMonth <= 31 &&
+        isDateString(data.nextRunOn) &&
+        isNullableDateString(data.lastRunOn) &&
+        data.enabled is bool &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidPayee(data) {
+      return hasExactFields(data, [
+          'payee',
+          'kind',
+          'accountId',
+          'toAccountId',
+          'categoryId',
+          'notes',
+          'usedCount',
+          'lastUsedAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isNonEmptyString(data.payee, 200) &&
+        data.kind is string && data.kind in ['expense', 'income', 'transfer'] &&
+        isNullableId(data.accountId) &&
+        isNullableId(data.toAccountId) &&
+        isNullableId(data.categoryId) &&
+        isBoundedString(data.notes, 1000) &&
+        data.usedCount is int && data.usedCount >= 1 &&
+        isTimestampString(data.lastUsedAt) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidTrade(data) {
+      return hasExactFields(data, [
+          'accountId',
+          'symbol',
+          'kind',
+          'occurredOn',
+          'occurredTime',
+          'unitsE4',
+          'priceE4',
+          'gross',
+          'fees',
+          'transactionId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isId(data.accountId) &&
+        isNonEmptyString(data.symbol, 20) &&
+        data.kind is string && data.kind in ['buy', 'sell', 'dividend'] &&
+        isDateString(data.occurredOn) &&
+        isNullableTimeString(data.occurredTime) &&
+        data.unitsE4 is int && data.unitsE4 > 0 &&
+        data.priceE4 is int && data.priceE4 > 0 &&
+        (data.gross == null || (data.gross is int && data.gross > 0)) &&
+        data.fees is int && data.fees >= 0 &&
+        isId(data.transactionId) &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidMarketDoc(data) {
+      return hasExactFields(data, [
+          'items',
+          'updatedAt'
+        ]) &&
+        data.items is list && data.items.size() <= 2000 &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidPriceHistory(data) {
+      return hasExactFields(data, [
+          'prices',
+          'gaps',
+          'updatedAt'
+        ]) &&
+        data.prices is map && data.prices.size() <= 10000 &&
+        data.gaps is list && data.gaps.size() <= 5000 &&
+        isTimestampString(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Default deny for all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) &&
+        isValidUser(request.resource.data) &&
+        isCreatedAtUnchanged();
+      allow delete: if false;
+
+      match /config/{configId} {
+        allow get: if isOwner(userId) && configId == 'roundUpRule';
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          configId == 'roundUpRule' &&
+          isValidRoundUpRule(request.resource.data);
+        allow update: if isOwner(userId) &&
+          configId == 'roundUpRule' &&
+          isValidRoundUpRule(request.resource.data);
+        allow delete: if false;
+      }
+
+      match /accountTypes/{typeId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAccountType(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidAccountType(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /accounts/{accountId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAccount(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidAccount(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /categories/{categoryId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isValidCategory(request.resource.data, categoryId);
+        // System categories are immutable and cannot be deleted; non-system categories
+        // cannot be promoted to system categories.
+        allow update: if isOwner(userId) &&
+          resource.data.system == null &&
+          isValidCategory(request.resource.data, categoryId) &&
+          request.resource.data.system == resource.data.system &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId) && resource.data.system == null;
+      }
+
+      match /tags/{tagId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTag(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidTag(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /transfers/{transferId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTransfer(request.resource.data);
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /transactions/{transactionId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTransaction(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidTransaction(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /budgets/{budgetId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidBudget(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidBudget(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /incomePlans/{planId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidIncomePlan(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidIncomePlan(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /subscriptions/{subscriptionId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidSubscription(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidSubscription(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /payees/{payeeId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidPayee(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidPayee(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /trades/{tradeId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidTrade(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidTrade(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /market/{docId} {
+        allow get: if isOwner(userId) && docId in ['stocks', 'funds', 'etfs', 'fundProviders'];
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+          docId in ['stocks', 'funds', 'etfs', 'fundProviders'] &&
+          isValidMarketDoc(request.resource.data);
+        allow update: if isOwner(userId) &&
+          docId in ['stocks', 'funds', 'etfs', 'fundProviders'] &&
+          isValidMarketDoc(request.resource.data);
+        allow delete: if false;
+      }
+
+      match /priceHistory/{symbol} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+          isNonEmptyString(symbol, 50) &&
+          isValidPriceHistory(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isNonEmptyString(symbol, 50) &&
+          isValidPriceHistory(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

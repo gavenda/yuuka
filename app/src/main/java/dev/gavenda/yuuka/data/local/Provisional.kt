@@ -48,6 +48,7 @@ object Provisional {
         notes: String,
         transferId: String? = null,
         feeTransferId: String? = null,
+        source: String = "manual",
     ): TransactionEntity = TransactionEntity(
         id = id,
         accountId = accountId,
@@ -61,10 +62,8 @@ object Provisional {
         notes = notes,
         transferId = transferId,
         feeTransferId = feeTransferId,
-        // A schedule posts automated rows, and a schedule is the server.
-        automated = false,
-        // Right for the newest row on the account, approximate for one
-        // back-dated into the middle of its history — corrected on the refresh.
+        source = source,
+        automated = source == "subscription",
         runningBalance = (account?.balance ?: 0L) + amount,
         createdAt = now(),
         updatedAt = now(),

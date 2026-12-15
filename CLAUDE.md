@@ -1,29 +1,23 @@
 # CLAUDE.md
 
-Guidance for working in this repo. The README covers setup, deploying and the
-route list; this file covers the decisions behind the code and the invariants
-that must survive a change. It describes how the application behaves, for the
-web app and the Android app alike. 
-
-Technical detail specific to the web app and
-its API (commands, architecture, security, auth, tests) lives in
-[webapp/CLAUDE.md](webapp/CLAUDE.md).
+Guidance for working in this repo. Yuuka is an Android-only personal finance app
+backed by Firebase Authentication (Google Sign-In) and Cloud Firestore (Spark
+free tier, `(default)` database in `asia-southeast1`), with Room as its fast
+local reactive store and on-device WorkManager jobs for subscriptions and market
+prices.
 
 ## Important
 
 The following bullets and sections are important and should be adhered:
 
-- When the user says android app, solely focus on the android app. Unless stated otherwise.
-- Even if the user says android app, you can only touch the API part of webapp when making API changes.
-- Versions of the android app and web app are synced. So whenever an android only bump is made, both versions will be affected.
+- Yuuka is Android-only. The legacy Cloudflare Worker / Vue web app has been deprecated and removed.
 - When an emulator is running, and you want to visually check, always ask the user if they want to visually check before proceeding.
-- Any user interface must change both apps.
 
 ### Deployment
 
-- A simple tag push to remote will build the android app in a GitHub Actions CI environment.
+- A simple tag push to remote will build the Android release APK in a GitHub Actions CI environment.
 - A separate commit bump before the actual version tagging.
-- If a change in the database or api changes, always run `bun run db:migrate && bun run deploy` after pushing the tags to origin.
+- Firebase config (`firebase.json`, `firestore.rules`, `firestore.indexes.json`) lives at the repo root. Deploy Firestore rule/index changes via `npx -y firebase-tools@latest deploy --only firestore`.
 
 #### Version Bumping
 
@@ -238,129 +232,17 @@ validation messages and confirmations stay plain.
 - **Every image comes from `scripts/brand_assets.py`**: the source art in `branding/` is deliberately not in
 the repository, and nothing the script writes is edited by hand.
 
-## Sync
+## Sync & Backend (Firebase Spark)
 
-- **Both apps are offline-first. A change is written locally and sent afterwards,
-never the other way round**: A save does not wait for the network and cannot
-fail for want of one: the row the user made goes into the local database, the
-call that would have been made online goes into an outbox, and the screen — which
-reads the local database — updates at once. The queue drains as a single
-`POST /api/sync/batch`, in the order the changes were made, which is what makes
-"spend from the account I just made" work after an hour with no signal. It
-drains on every write, when the network comes back, and (on Android) under a
-WorkManager connectivity constraint so a queue built on a plane is sent even if
-the app is never reopened.
-
-- **The server is still the source of truth; what is written locally is a good
-guess**: The client works out what the API would have filled in — an account's
-name, a category's colour, a balance that has moved, the "Save the Change"
-round-up a purchase triggers — so the figures read correctly in the moment. Once
-the batch lands, the parts of the ledger it touched are refetched and the
-server's answer replaces every one of those guesses. Two of them are worth
-knowing about: a running balance is right for the newest row on an account and
-approximate for one back-dated into the middle of its history, and a month's
-summary is not recomputed locally at all, because it depends on every
-transaction in the month.
-
-- **The client names the rows it creates**: A transaction entered offline may
-reference an account that is itself still queued, so ids are generated on the
-client in the server's own shape (`txn_…`, `acc_…`) and the server stores the
-name it was given. Nothing downstream can tell which side generated an id. It is
-also what makes sending the same batch twice safe: a repeated create resolves to
-the row that is already there, and deleting something already gone reports
-success.
-
-- **Last write wins, judged by when the user acted**: Each queued operation
-carries the moment the change was made, not the moment it was sent. If the row
-it names has moved on since — the other device edited it, and that reached the
-server first — the operation is dropped rather than applied. A change made on a
-plane loses to one made on the ground an hour later instead of winning by
-arriving second. There is no conflict UI; a dropped operation just leaves the
-newer value in place.
-
-- **A rejection arrives late, and is still reported**: A name the server considers
-a duplicate is only known to be one when the batch lands. That is surfaced as a
-snackbar, and the refresh that follows takes the optimistic row back off the
-screen. Both apps also say how much has not reached the server yet — a count
-from the queue, not a guess.
-
-- **A form is reactive: it answers for its own errors, live, beside the field**: A
-save never waits for the server, so everything the API would refuse for the form's
-own values — an empty or over-long name, a name already taken (tags, account types
-and sibling categories are unique), an amount that is not a positive number, a
-missing or identical account, a colour that is not `#rrggbb`, a currency that is
-not three letters, a logo that is not http(s), more than ten tags — is checked on
-the device, mirroring the API's rules, so it never comes back later as a snackbar
-after the form has closed. The rules are re-run on every change, and the save
-button is disabled the moment any of them fails and enabled the moment the last is
-fixed, so an invalid form cannot be submitted at all. Following Material 3, the
-reason is said beside the field: once a field has been touched (typed in, chosen
-from or left) it takes the error colour and shows its error in place of its hint,
-read out to a screen reader, and the error clears as soon as the value is
-acceptable. An untouched field stays quiet, so a blank form is not covered in red
-before anyone has done anything, though its save button is already off. A banner is
-kept only for a failure that belongs to no field (the save itself). The rules live
-in `useFormValidation` (`lib/validation.ts`, with `TextField.vue` and `FieldSupport.vue`) on the web
-and in `FormValidation` (`ui/common/FormValidation.kt`, with `YuukaTextField` and
-`DropdownField`) on Android; the shared rules are `domain/Validation.kt`.
-
-- **The queue is the one thing that is not a cache**: Everything else stored
-locally can be thrown away and refetched; a queued change exists nowhere else.
-On Android it therefore lives in its own Room database (`OutboxDatabase`),
-because the cache database falls back to a destructive migration and a queue
-must not; in the browser the cache is an IndexedDB database (`yuuka-cache`) laid
-out as the Room one is — a store per table, keyed and indexed the same way, read
-and written row by row — that is cleared, trimmed and dropped on a layout change
-in the same way, and the queue is a second database of its own (`yuuka-outbox`)
-that none of that reaches. It is
-discarded when the user signs out, and when a different person signs in — but
-**not** when a token merely expires, because that is the same person, who will
-sign in again and still wants their work. That is why clearing the cache on an
-expired session keeps the record of whose it was.
-
-- **The other device is told, not left to find out**: A write pushes a data-only
-Firebase Cloud Messaging message naming which slices of the ledger moved
-(`accounts`, `transactions`, `summary`, …), and the receiving app refetches
-those and nothing else — a transaction added in the browser should not cost the
-phone its subscription list. The device that made the change is left out, since
-it already has the answer. Nothing is ever shown: the user made the change
-themselves, so a notification would be noise. Push is an optimisation and
-nothing may be built on a message arriving — delivery is not promised, and a
-deployment with no FCM configured simply never sends one. Setting it up is in
-[webapp/README.md](webapp/README.md).
-
-- **Pull-to-refresh is still a full sync, not a top-up**:: The per-screen loads
-only fold rows in, so something deleted elsewhere would otherwise linger here
-indefinitely. A full sync replaces accounts, types, categories, tags, settings,
-the round-up rule, subscriptions and payees from the API, and only once that has
-succeeded discards the cached transactions, budgets, income plans and summaries,
-so the screens on show load theirs again. A failed sync (offline, expired
-session) leaves the last-seen ledger untouched rather than empty. A slice
-refresh — what a push or a landed batch asks for — is the same mechanism aimed
-at less of the ledger. Both apps do this to the same tables (`SyncRepository` on
-Android, `lib/sync.ts` on the web).
+- **Room + Cloud Firestore (Spark free tier)**: Room (`YuukaDatabase`) is the local reactive engine for every screen and computes all derived aggregates (`domain/LedgerEngine.kt` — account balances, running balances, tag totals, monthly `Summary`, 12-month `Trend`) locally and offline. Cloud Firestore (`data/remote/FirestoreStore.kt`) is the cloud source of truth under `users/{uid}/...` with strict owner-only security rules (`firestore.rules`).
+- **Spark quota efficiency**: User ledger collections (`accountTypes`, `accounts`, `categories`, `tags`, `transfers`, `transactions`, `budgets`, `incomePlans`, `subscriptions`, `payees`, `trades`) live under `users/{uid}/...` with `tagIds` embedded on each transaction document. Market data is packed into `users/{uid}/market/{stocks,funds,etfs,fundProviders}` and `users/{uid}/priceHistory/{symbol}` so syncing 600+ securities and 17k+ price points takes only a handful of reads.
+- **Offline-first writes**: Every mutation updates Room synchronously and commits to Firestore asynchronously via `FirestoreStore.commitAsync` (using Firestore's built-in offline persistence queue). `FirestoreStore.pendingWrites` tracks writes awaiting server acknowledgement.
+- **On-device background jobs (`sync/BackgroundJobs.kt`, `data/remote/MarketClients.kt`)**: Replaces server crons without requiring Firebase Blaze/Cloud Functions. `SubscriptionRunner` posts due monthly subscriptions idempotently using deterministic `Ids.stable`, `FxClient` fetches rates from Frankfurter / `open.er-api.com`, and `MarketDataRunner` fetches PSE closes/logos (PHISIX + PSE Edge), UITF NAVPUs (`uitf.com.ph`), and ETF quotes (Yahoo Finance) on launch and via a periodic `BackgroundSyncWorker` (WorkManager).
 
 ## Updates
 
-- **Each app brings itself up to date, without losing anything typed**: The web app's service worker
-downloads a new build and `lib/pwa.ts` reloads onto it at the next safe moment — right after a screen change
-or while the tab is hidden, never with a form or dialog open — with a "Reload" snackbar to take it sooner.
-The Android app is not installed from a store, so it updates from its GitHub releases (`update/AppUpdater.kt`):
-on a fresh open (once per process; a debug build never asks) it reads the latest release, and one newer than
-`versionName` is offered in a dialog — "Update to version X?", "Yes, update now" / "No, later", no portrait.
-Updating streams the release's `yuuka-v*.apk` into a `PackageInstaller` session and hands over to Android's
-confirmation (`UpdateInstallReceiver`); the first time, Android asks to allow installs from Yuuka. GitHub is
-called with a client of its own, never the API's, which carries the access token. This depends on the
-release workflow's asset name, so renaming the APK there means changing the match here.
+- **Self-updating from GitHub Releases**: The Android app updates from its GitHub releases (`update/AppUpdater.kt`), streaming `yuuka-v*.apk` into a `PackageInstaller` session (`UpdateInstallReceiver`).
 
 ## Provisioning
 
-Signing in for the first time provisions the account: the default account types
-and categories, and — unless demo seeding is switched off — sample accounts,
-transactions and budgets dated into the month the user joined, so the first
-dashboard has figures on it. How this stays safe under concurrent requests is in
-[webapp/CLAUDE.md](webapp/CLAUDE.md).
-
-### Yuuka API
-
-The api lives in [webapp](webapp). More details available inside it's respective [CLAUDE.md](webapp/CLAUDE.md).
+Signing in for the first time with a new Firebase Auth UID provisions default account types, default categories (including system categories `investments` and `investment_income`), and initial settings in `FirestoreStore.pullAll()` using deterministic IDs (`LedgerEngine.defaultProvision`).

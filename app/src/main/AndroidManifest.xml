@@ -5,14 +5,6 @@
 
     <uses-permission android:name="android.permission.INTERNET"/>
     <!--
-      Messages from the server are data-only and nothing is ever shown, so this
-      is not needed to receive them. It is declared because Android 13+ refuses
-      to register for messaging at all without it being at least declarable, and
-      because a future build may want to say something. The app never asks for
-      it, and works without it being granted.
-    -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!--
       The app is installed from its GitHub releases rather than a store, so it updates itself: a fresh open
       offers a newer release and installs it through PackageInstaller. See `update/AppUpdater.kt`.
     -->
@@ -39,20 +31,6 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-
-        <!--
-          Where a change made in the web app, or on another device, arrives. The
-          messages are data-only hints naming which slices of the ledger moved;
-          nothing is shown, because the user made the change themselves. See
-          `sync/YuukaMessagingService.kt`.
-        -->
-        <service
-                android:name=".sync.YuukaMessagingService"
-                android:exported="false">
-            <intent-filter>
-                <action android:name="com.google.firebase.MESSAGING_EVENT"/>
-            </intent-filter>
-        </service>
 
         <!-- What Android answers an update's install session with. See `update/UpdateInstallReceiver.kt`. -->
         <receiver

@@ -4,20 +4,13 @@ import androidx.room3.*
 import dev.gavenda.yuuka.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
 
-/*
- * Two shapes of write live here now.
- *
- * `replaceAll` is the sync: the API answered, and what it said is the whole
- * truth for that list. `upsert`/`deleteById` are the offline-first half — the
- * row the user just made, written before the server has seen it, so the screens
- * observing these flows update at once. The server's answer replaces it when
- * the outbox drains.
- */
-
 @Dao
 interface AccountDao {
-    @Query("SELECT * FROM accounts ORDER BY name")
+    @Query("SELECT * FROM accounts ORDER BY archived ASC, name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<AccountEntity>>
+
+    @Query("SELECT * FROM accounts ORDER BY archived ASC, name COLLATE NOCASE ASC")
+    suspend fun all(): List<AccountEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(accounts: List<AccountEntity>)
@@ -47,8 +40,11 @@ interface AccountDao {
 
 @Dao
 interface AccountTypeDao {
-    @Query("SELECT * FROM account_types ORDER BY sortOrder")
+    @Query("SELECT * FROM account_types ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<AccountTypeEntity>>
+
+    @Query("SELECT * FROM account_types ORDER BY sortOrder ASC, name COLLATE NOCASE ASC")
+    suspend fun all(): List<AccountTypeEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(types: List<AccountTypeEntity>)
@@ -62,7 +58,7 @@ interface AccountTypeDao {
     @Query("UPDATE account_types SET sortOrder = :sortOrder, updatedAt = :updatedAt WHERE id = :id AND sortOrder != :sortOrder")
     suspend fun setSortOrder(id: String, sortOrder: Int, updatedAt: String)
 
-    /** Each type takes its place in [ids] as its sort order, all at once, as `PUT /account-types/order` does. */
+    /** Each type takes its place in [ids] as its sort order, all at once. */
     @Transaction
     suspend fun reorder(ids: List<String>, updatedAt: String) {
         ids.forEachIndexed { index, id -> setSortOrder(id, index, updatedAt) }
@@ -83,8 +79,11 @@ interface AccountTypeDao {
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY sortOrder")
+    @Query("SELECT * FROM categories ORDER BY kind ASC, sortOrder ASC, name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories ORDER BY kind ASC, sortOrder ASC, name COLLATE NOCASE ASC")
+    suspend fun all(): List<CategoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(categories: List<CategoryEntity>)
@@ -98,6 +97,9 @@ interface CategoryDao {
 
     @Query("SELECT * FROM categories WHERE id = :id")
     suspend fun byId(id: String): CategoryEntity?
+
+    @Query("SELECT * FROM categories WHERE parentId = :parentId")
+    suspend fun childrenOf(parentId: String): List<CategoryEntity>
 
     /** Deleting a category never destroys history: the transactions that wore it fall back to uncategorised. */
     @Query("UPDATE transactions SET categoryId = NULL, categoryName = NULL, categoryColor = NULL WHERE categoryId = :id")
@@ -126,6 +128,9 @@ interface CategoryDao {
 interface TagDao {
     @Query("SELECT * FROM tags ORDER BY name COLLATE NOCASE")
     fun observeAll(): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM tags ORDER BY name COLLATE NOCASE")
+    suspend fun all(): List<TagEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(tags: List<TagEntity>)
@@ -160,6 +165,30 @@ interface TagDao {
 }
 
 @Dao
+interface TransferDao {
+    @Query("SELECT * FROM transfers")
+    suspend fun all(): List<TransferEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(transfers: List<TransferEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(transfer: TransferEntity)
+
+    @Query("DELETE FROM transfers WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM transfers")
+    suspend fun clear()
+
+    @Transaction
+    suspend fun replaceAll(transfers: List<TransferEntity>) {
+        clear()
+        insertAll(transfers)
+    }
+}
+
+@Dao
 interface SettingsDao {
     @Query("SELECT * FROM settings WHERE id = 0")
     fun observe(): Flow<SettingsEntity?>
@@ -169,6 +198,9 @@ interface SettingsDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(settings: SettingsEntity)
+
+    @Query("DELETE FROM settings")
+    suspend fun clear()
 }
 
 @Dao
@@ -181,4 +213,7 @@ interface RoundUpRuleDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(rule: RoundUpRuleEntity)
+
+    @Query("DELETE FROM round_up_rule")
+    suspend fun clear()
 }

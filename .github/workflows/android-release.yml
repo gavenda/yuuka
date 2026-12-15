@@ -45,11 +45,8 @@ jobs:
             echo "tag=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
           fi
 
-      # Cloud Messaging is how a change made in the web app reaches the phone.
-      # The file is not in the repository — this one is public, and these are
-      # per-project identifiers — so it arrives the same way the keystore does.
-      # Without the secret the build still succeeds, silently and without push,
-      # which is why it says so rather than failing quietly.
+      # Firebase configuration (Auth Google Sign-In & Cloud Firestore).
+      # Kept out of git and injected from the GOOGLE_SERVICES_JSON secret.
       - name: Decode Firebase configuration
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -57,7 +54,8 @@ jobs:
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             echo "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
           else
-            echo "::warning::GOOGLE_SERVICES_JSON is not set; building without Cloud Messaging."
+            echo "::error::GOOGLE_SERVICES_JSON secret is required for Firebase Auth and Firestore."
+            exit 1
           fi
 
       - name: Decode signing keystore

@@ -1,32 +1,31 @@
 package dev.gavenda.yuuka.data.remote
 
-import kotlinx.serialization.Serializable
-import retrofit2.HttpException
+import com.google.firebase.firestore.FirebaseFirestoreException
 import java.io.IOException
 
-/** An error carrying the API's status code and any per-field validation detail. Mirrors `src/lib/api.ts`. */
+/** An error carrying an HTTP-like status code and optional per-field details. */
 class ApiError(
     val status: Int,
     message: String,
     val details: Map<String, List<String>>? = null,
 ) : Exception(message)
 
-@Serializable
-private data class ErrorBody(
-    val error: String? = null,
-    val details: Map<String, List<String>>? = null,
-)
-
-/** Runs a Retrofit suspend call, translating a non-2xx response or a network failure into an [ApiError]. */
+/** Runs a Firestore or network suspend call, translating failures into an [ApiError]. */
 suspend fun <T> apiCall(block: suspend () -> T): T {
     return try {
         block()
-    } catch (e: HttpException) {
-        val raw = e.response()?.errorBody()?.string()
-        val parsed = raw?.let { runCatching { apiJson.decodeFromString(ErrorBody.serializer(), it) }.getOrNull() }
-        throw ApiError(e.code(), parsed?.error ?: "Request failed (${e.code()}).", parsed?.details)
     } catch (e: ApiError) {
         throw e
+    } catch (e: FirebaseFirestoreException) {
+        val status = when (e.code) {
+            FirebaseFirestoreException.Code.PERMISSION_DENIED -> 403
+            FirebaseFirestoreException.Code.UNAUTHENTICATED -> 401
+            FirebaseFirestoreException.Code.NOT_FOUND -> 404
+            FirebaseFirestoreException.Code.ALREADY_EXISTS -> 409
+            FirebaseFirestoreException.Code.UNAVAILABLE -> 0
+            else -> 500
+        }
+        throw ApiError(status, e.message ?: "Sync failed.", null)
     } catch (_: IOException) {
         throw ApiError(0, "Network error. Check your connection.", null)
     }

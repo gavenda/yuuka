@@ -5,10 +5,9 @@ import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
 /**
- * Room mirrors of the API's resources. Enum-shaped fields are stored as their
- * raw string value (matching the wire format exactly) rather than through a
- * Room `TypeConverter`, so the entity <-> domain mapping is the
- * only place that needs to know about the enum type.
+ * Local Room mirror of the user's Firestore ledger. Every screen observes
+ * reactive Flows from here, while derived aggregates (balances, tag totals,
+ * running balances, summaries, trends) are computed locally in [dev.gavenda.yuuka.domain.LedgerEngine].
  */
 
 @Entity(tableName = "account_types")
@@ -65,7 +64,7 @@ data class SettingsEntity(
     val updatedAt: String,
 )
 
-/** Single row, pinned at id 0 — mirrors [SettingsEntity]; not guaranteed to exist until the first sync. */
+/** Single row, pinned at id 0 — mirrors [SettingsEntity]. */
 @Entity(tableName = "round_up_rule")
 data class RoundUpRuleEntity(
     @PrimaryKey val id: Int = 0,
@@ -86,6 +85,13 @@ data class TagEntity(
     val total: Long,
     val createdAt: String,
     val updatedAt: String,
+)
+
+@Entity(tableName = "transfers")
+data class TransferEntity(
+    @PrimaryKey val id: String,
+    val kind: String,
+    val createdAt: String,
 )
 
 /**
@@ -113,49 +119,41 @@ data class TransactionEntity(
     val transferId: String?,
     /** The transfer this row is the fee of, an ordinary expense that goes when the transfer does. */
     val feeTransferId: String? = null,
-    /** Posted by a subscription's cron at 00:00 UTC, so its time of day is not the user's to change. */
+    /** Where the row came from: `'manual'`, `'subscription'`, or `'round_up'`. */
+    val source: String = "manual",
+    /** Posted by a subscription at 00:00 UTC, so its time of day is not the user's to change. */
     val automated: Boolean,
     val runningBalance: Long,
     val createdAt: String,
     val updatedAt: String,
 )
 
-/**
- * [queriedMonth] is the month the row was last fetched under from
- * `GET /budgets?month=`, kept alongside the API's own (possibly null, for a
- * fixed budget) [month] so the local cache can be scoped per query the same
- * way the network call is.
- */
 @Entity(tableName = "budgets")
 data class BudgetEntity(
     @PrimaryKey val id: String,
     val categoryId: String,
+    /** Null for a fixed budget, `YYYY-MM` for a monthly one. */
     val month: String?,
     val amount: Long,
-    val percent: Double?,
-    val queriedMonth: String,
+    /** Basis points (0..10000), or null for a fixed amount. */
+    val percentBp: Int?,
     val createdAt: String,
     val updatedAt: String,
 )
 
-/**
- * [queriedMonth] is the month the row was last fetched under from
- * `GET /income-plan?month=`, kept alongside the API's own (possibly null, for
- * a fixed plan) [month] so the local cache can be scoped per query the same
- * way the network call is — mirrors [BudgetEntity]'s [BudgetEntity.queriedMonth].
- */
 @Entity(tableName = "income_plans")
 data class IncomePlanEntity(
-    @PrimaryKey val queriedMonth: String,
+    @PrimaryKey val id: String,
+    /** Null for a fixed plan, `YYYY-MM` for a monthly one. */
     val month: String?,
     val amount: Long,
     val mode: String,
     val grossAmount: Long?,
-    val createdAt: String?,
-    val updatedAt: String?,
+    val createdAt: String,
+    val updatedAt: String,
 )
 
-/** The monthly summary is a derived aggregate; it is cached whole as JSON rather than modelled relationally. */
+/** Cached monthly summary / trend JSON, recomputed locally whenever the ledger changes. */
 @Entity(tableName = "summaries")
 data class SummaryEntity(
     @PrimaryKey val month: String,
@@ -178,6 +176,8 @@ data class PayeeEntity(
     val notes: String,
     val usedCount: Int,
     val lastUsedAt: String,
+    val createdAt: String = "",
+    val updatedAt: String = "",
 )
 
 @Entity(tableName = "subscriptions")

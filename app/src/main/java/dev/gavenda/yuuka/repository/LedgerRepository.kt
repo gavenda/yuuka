@@ -3,46 +3,22 @@ package dev.gavenda.yuuka.repository
 import dev.gavenda.yuuka.data.Ids
 import dev.gavenda.yuuka.data.local.Provisional
 import dev.gavenda.yuuka.data.local.dao.*
+import dev.gavenda.yuuka.data.local.entity.RoundUpRuleEntity
 import dev.gavenda.yuuka.data.local.toDomain
-import dev.gavenda.yuuka.data.local.toEntity
-import dev.gavenda.yuuka.sync.Outbox
 import dev.gavenda.yuuka.data.model.*
-import dev.gavenda.yuuka.data.remote.YuukaApi
 import dev.gavenda.yuuka.data.remote.ApiError
-import dev.gavenda.yuuka.data.remote.apiCall
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import dev.gavenda.yuuka.data.remote.FirestoreStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /**
- * Accounts, account types, categories and settings change rarely but are
- * needed by nearly every screen, so they are loaded once, cached in Room, and
- * shared from there — the Compose equivalent of the web app's `ledger` Pinia
- * store, `src/stores/ledger.ts`.
- *
- * Every screen observes [accounts]/[accountTypes]/[categories]/[settings]
- * directly from Room; [refreshAll] and the narrower `refresh*` calls are what
- * pull a fresh copy from the API into that cache. A mutation (create/update/
- * delete) always re-syncs the affected list afterwards, the same way the Pinia
- * store re-fetches rather than patching its own state optimistically.
- *
- * Writes are local-first. A mutation writes the row it drew straight into Room
- * and hands the call to the [Outbox], which sends it when there is a
- * connection; it does not wait for the network, so a screen updates at the
- * speed of the database whether there is one or not. The server's answer
- * arrives later, as a refresh of the slices the change touched, and replaces
- * whatever was guessed here — see `sync/Outbox.kt`.
+ * Accounts, account types, categories, tags, settings, and the Save the Change rule.
+ * Every write updates Room immediately (with cascades + local aggregate recomputation)
+ * and persists to Cloud Firestore via [FirestoreStore].
  */
 class LedgerRepository(
-    private val api: YuukaApi,
-    private val outbox: Outbox,
+    private val firestore: FirestoreStore,
+    private val syncRepository: SyncRepository,
     private val accountDao: AccountDao,
     private val accountTypeDao: AccountTypeDao,
     private val categoryDao: CategoryDao,
@@ -50,6 +26,10 @@ class LedgerRepository(
     private val roundUpRuleDao: RoundUpRuleDao,
     private val tagDao: TagDao,
     private val transactionDao: TransactionDao,
+    private val transferDao: TransferDao,
+    private val budgetDao: BudgetDao,
+    private val subscriptionDao: SubscriptionDao,
+    private val investmentDao: InvestmentDao,
 ) {
     val accounts: Flow<List<Account>> = accountDao.observeAll().map { list -> list.map { it.toDomain() } }
     val accountTypes: Flow<List<AccountType>> = accountTypeDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -58,62 +38,42 @@ class LedgerRepository(
     val settings: Flow<Settings?> = settingsDao.observe().map { it?.toDomain() }
     val roundUpRule: Flow<RoundUpRule?> = roundUpRuleDao.observe().map { it?.toDomain() }
 
-    suspend fun refreshAll() = coroutineScope {
-        launch { refreshAccounts() }
-        launch { refreshCategories() }
-        launch { refreshTags() }
-        launch { refreshSettings() }
-        launch { refreshRoundUpRule() }
-    }
-
-    suspend fun refreshAccounts() = coroutineScope {
-        // Types come along: renaming one changes what every account displays.
-        val accountsDeferred = async { apiCall { api.listAccounts(includeArchived = true) } }
-        val typesDeferred = async { apiCall { api.listAccountTypes(includeArchived = true) } }
-        accountDao.replaceAll(accountsDeferred.await().accounts.map { it.toEntity() })
-        accountTypeDao.replaceAll(typesDeferred.await().accountTypes.map { it.toEntity() })
-    }
-
-    suspend fun refreshCategories() {
-        val response = apiCall { api.listCategories(includeArchived = true) }
-        categoryDao.replaceAll(response.categories.map { it.toEntity() })
-    }
-
-    suspend fun refreshTags() {
-        val response = apiCall { api.listTags() }
-        tagDao.replaceAll(response.tags.map { it.toEntity() })
-    }
-
-    suspend fun refreshSettings() {
-        val response = apiCall { api.getSettings() }
-        settingsDao.upsert(response.settings.toEntity())
-    }
-
-    suspend fun updateSettings(displayCurrency: String? = null, budgetMode: String? = null, defaultAccountId: String? = null, clearDefaultAccount: Boolean = false) {
-        val body = buildJsonObject {
-            displayCurrency?.let { put("displayCurrency", it) }
-            budgetMode?.let { put("budgetMode", it) }
-            if (clearDefaultAccount) put("defaultAccountId", null as String?) else defaultAccountId?.let { put("defaultAccountId", it) }
+    suspend fun refreshAll() {
+        if (settingsDao.current() == null) {
+            syncRepository.fullSync()
         }
-        // The row on screen moves now; the API is told when there is a
-        // connection. Naming the entity is what lets the server drop this edit
-        // if a newer one reached it first.
-        settingsDao.current()?.let { current ->
-            settingsDao.upsert(
-                current.copy(
-                    displayCurrency = displayCurrency ?: current.displayCurrency,
-                    budgetMode = budgetMode ?: current.budgetMode,
-                    defaultAccountId = if (clearDefaultAccount) null else defaultAccountId ?: current.defaultAccountId,
-                    updatedAt = Provisional.touchedAt(),
-                ),
-            )
-        }
-        outbox.enqueue("PATCH", "/api/settings", body, entity = "settings")
     }
 
-    suspend fun refreshRoundUpRule() {
-        val response = apiCall { api.getRoundUpRule() }
-        roundUpRuleDao.upsert(response.roundUpRule.toEntity())
+    suspend fun refreshAccounts() = refreshAll()
+    suspend fun refreshCategories() = refreshAll()
+    suspend fun refreshTags() = refreshAll()
+    suspend fun refreshSettings() = refreshAll()
+    suspend fun refreshRoundUpRule() = refreshAll()
+
+    suspend fun updateSettings(
+        displayCurrency: String? = null,
+        budgetMode: String? = null,
+        defaultAccountId: String? = null,
+        clearDefaultAccount: Boolean = false,
+    ) {
+        val now = Provisional.touchedAt()
+        val current = settingsDao.current()
+        val updated = (current ?: dev.gavenda.yuuka.data.local.entity.SettingsEntity(
+            id = 0,
+            displayCurrency = "PHP",
+            budgetMode = BudgetMode.fixed.name,
+            defaultAccountId = null,
+            createdAt = now,
+            updatedAt = now,
+        )).copy(
+            displayCurrency = displayCurrency ?: current?.displayCurrency ?: "PHP",
+            budgetMode = budgetMode ?: current?.budgetMode ?: BudgetMode.fixed.name,
+            defaultAccountId = if (clearDefaultAccount) null else defaultAccountId ?: current?.defaultAccountId,
+            updatedAt = now,
+        )
+        settingsDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putSettings(batch, uid, updated) }
+        syncRepository.invalidateSummariesOnly()
     }
 
     suspend fun updateRoundUpRule(
@@ -124,63 +84,59 @@ class LedgerRepository(
         categoryId: String? = null,
         clearCategory: Boolean = false,
     ) {
-        val body = buildJsonObject {
-            enabled?.let { put("enabled", it) }
-            roundTo?.let { put("roundTo", it) }
-            if (clearDestination) put("destinationAccountId", null as String?) else destinationAccountId?.let { put("destinationAccountId", it) }
-            if (clearCategory) put("categoryId", null as String?) else categoryId?.let { put("categoryId", it) }
-        }
-        roundUpRuleDao.current()?.let { current ->
-            roundUpRuleDao.upsert(
-                current.copy(
-                    enabled = enabled ?: current.enabled,
-                    roundTo = roundTo ?: current.roundTo,
-                    destinationAccountId = if (clearDestination) null else destinationAccountId ?: current.destinationAccountId,
-                    categoryId = if (clearCategory) null else categoryId ?: current.categoryId,
-                    updatedAt = Provisional.touchedAt(),
-                ),
-            )
-        }
-        outbox.enqueue("PATCH", "/api/round-up", body, entity = "roundUpRule")
+        val now = Provisional.touchedAt()
+        val current = roundUpRuleDao.current()
+        val updated = RoundUpRuleEntity(
+            id = 0,
+            enabled = enabled ?: current?.enabled ?: false,
+            roundTo = roundTo ?: current?.roundTo ?: 1000L,
+            destinationAccountId = if (clearDestination) null else destinationAccountId ?: current?.destinationAccountId,
+            categoryId = if (clearCategory) null else categoryId ?: current?.categoryId,
+            createdAt = current?.createdAt ?: now,
+            updatedAt = now,
+        )
+        roundUpRuleDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putRoundUpRule(batch, uid, updated) }
     }
 
     suspend fun createAccountType(name: String, sortOrder: Int) {
-        // The client names the row, so a queued account created against it in
-        // the same breath still references the right id when both land.
         val id = Ids.new(Ids.ACCOUNT_TYPE)
-        accountTypeDao.upsert(Provisional.accountType(id, name, sortOrder))
-        outbox.enqueue("POST", "/api/account-types", buildJsonObject { put("id", id); put("name", name); put("sortOrder", sortOrder) })
+        val entity = Provisional.accountType(id, name, sortOrder)
+        accountTypeDao.upsert(entity)
+        firestore.commitAsync { uid, batch -> firestore.putAccountType(batch, uid, entity) }
     }
 
     suspend fun renameAccountType(id: String, name: String) {
-        accountTypeDao.byId(id)?.let { accountTypeDao.upsert(it.copy(name = name, updatedAt = Provisional.touchedAt())) }
-        outbox.enqueue("PATCH", "/api/account-types/$id", buildJsonObject { put("name", name) }, entity = "accountType", rowId = id)
+        val current = accountTypeDao.byId(id) ?: return
+        val updated = current.copy(name = name, updatedAt = Provisional.touchedAt())
+        accountTypeDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putAccountType(batch, uid, updated) }
+        syncRepository.recomputeLocalLedger()
     }
 
-    /** The types in the order they were dragged into, first to last; written locally at once, sent as one write. */
     suspend fun reorderAccountTypes(ids: List<String>) {
-        accountTypeDao.reorder(ids, Provisional.touchedAt())
-        outbox.enqueue("PUT", "/api/account-types/order", buildJsonObject { put("ids", JsonArray(ids.map(::JsonPrimitive))) })
+        val now = Provisional.touchedAt()
+        accountTypeDao.reorder(ids, now)
+        val updated = ids.mapNotNull { accountTypeDao.byId(it) }
+        firestore.commitAsync { uid, batch ->
+            updated.forEach { firestore.putAccountType(batch, uid, it) }
+        }
     }
 
     suspend fun setAccountTypeArchived(id: String, archived: Boolean) {
-        accountTypeDao.byId(id)?.let { accountTypeDao.upsert(it.copy(archived = archived, updatedAt = Provisional.touchedAt())) }
-        outbox.enqueue("PATCH", "/api/account-types/$id", buildJsonObject { put("archived", archived) }, entity = "accountType", rowId = id)
+        val current = accountTypeDao.byId(id) ?: return
+        val updated = current.copy(archived = archived, updatedAt = Provisional.touchedAt())
+        accountTypeDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putAccountType(batch, uid, updated) }
     }
 
-    /**
-     * A type still in use cannot be deleted. Every account, archived ones
-     * included, is held here, so the question is answered from Room and a type
-     * in use gets the 409 that points at archiving without a round trip; the
-     * delete itself is queued.
-     */
     suspend fun deleteAccountType(id: String) {
         val inUse = accountDao.countByType(id)
         if (inUse > 0) {
             throw ApiError(409, "$inUse account(s) still use this type. Move them to another type first, or archive this one to hide it.")
         }
         accountTypeDao.deleteById(id)
-        outbox.enqueue("DELETE", "/api/account-types/$id", entity = "accountType", rowId = id)
+        firestore.commitAsync { uid, batch -> firestore.deleteAccountType(batch, uid, id) }
     }
 
     suspend fun createAccount(
@@ -193,32 +149,22 @@ class LedgerRepository(
         bank: String?,
         roundUpSource: Boolean = false,
     ) {
-        val body = buildJsonObject {
-            put("name", name)
-            put("typeId", typeId)
-            put("currency", currency)
-            put("startingBalance", startingBalance)
-            put("logoUrl", logoUrl)
-            put("logoInvertDark", logoInvertDark)
-            put("bank", bank)
-            put("roundUpSource", roundUpSource)
-        }
         val id = Ids.new(Ids.ACCOUNT)
-        accountDao.upsert(
-            Provisional.account(
-                id = id,
-                name = name,
-                typeId = typeId,
-                type = accountTypeDao.byId(typeId),
-                currency = currency,
-                startingBalance = startingBalance,
-                logoUrl = logoUrl.takeIf { it.isNotBlank() },
-                logoInvertDark = logoInvertDark,
-                bank = bank,
-                roundUpSource = roundUpSource,
-            ),
+        val entity = Provisional.account(
+            id = id,
+            name = name,
+            typeId = typeId,
+            type = accountTypeDao.byId(typeId),
+            currency = currency,
+            startingBalance = startingBalance,
+            logoUrl = logoUrl.takeIf { it.isNotBlank() },
+            logoInvertDark = logoInvertDark,
+            bank = bank,
+            roundUpSource = roundUpSource,
         )
-        outbox.enqueue("POST", "/api/accounts", JsonObject(body + ("id" to JsonPrimitive(id))))
+        accountDao.upsert(entity)
+        firestore.commitAsync { uid, batch -> firestore.putAccount(batch, uid, entity) }
+        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun updateAccount(
@@ -232,125 +178,189 @@ class LedgerRepository(
         bank: String?,
         roundUpSource: Boolean? = null,
     ) {
-        val body = buildJsonObject {
-            put("name", name)
-            put("typeId", typeId)
-            put("currency", currency)
-            put("startingBalance", startingBalance)
-            put("logoUrl", logoUrl)
-            put("logoInvertDark", logoInvertDark)
-            put("bank", bank)
-            roundUpSource?.let { put("roundUpSource", it) }
-        }
-        accountDao.byId(id)?.let { current ->
-            accountDao.upsert(
-                current.copy(
-                    name = name,
-                    typeId = typeId,
-                    // Changing the type changes the label beside the account, so it
-                    // is resolved now rather than left showing the old one.
-                    typeName = accountTypeDao.byId(typeId)?.name,
-                    currency = currency,
-                    // The balance is the starting balance plus everything posted to
-                    // it, so moving the one moves the other by the same amount.
-                    balance = current.balance - current.startingBalance + startingBalance,
-                    startingBalance = startingBalance,
-                    logoUrl = logoUrl.takeIf { it.isNotBlank() },
-                    logoInvertDark = logoInvertDark,
-                    bank = bank,
-                    roundUpSource = roundUpSource ?: current.roundUpSource,
-                    updatedAt = Provisional.touchedAt(),
-                ),
-            )
-        }
-        outbox.enqueue("PATCH", "/api/accounts/$id", body, entity = "account", rowId = id)
+        val current = accountDao.byId(id) ?: return
+        val updated = current.copy(
+            name = name,
+            typeId = typeId,
+            typeName = accountTypeDao.byId(typeId)?.name,
+            currency = currency,
+            balance = current.balance - current.startingBalance + startingBalance,
+            startingBalance = startingBalance,
+            logoUrl = logoUrl.takeIf { it.isNotBlank() },
+            logoInvertDark = logoInvertDark,
+            bank = bank,
+            roundUpSource = roundUpSource ?: current.roundUpSource,
+            updatedAt = Provisional.touchedAt(),
+        )
+        accountDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putAccount(batch, uid, updated) }
+        syncRepository.recomputeLocalLedger()
     }
 
-    /**
-     * Whether this account's own purchases round up. It is set from the Save the Change screen, beside the
-     * rule it feeds, rather than on the account's form, so only that one column is sent.
-     */
     suspend fun setAccountRoundUpSource(id: String, roundUpSource: Boolean) {
-        accountDao.byId(id)?.let { accountDao.upsert(it.copy(roundUpSource = roundUpSource, updatedAt = Provisional.touchedAt())) }
-        outbox.enqueue("PATCH", "/api/accounts/$id", buildJsonObject { put("roundUpSource", roundUpSource) }, entity = "account", rowId = id)
+        val current = accountDao.byId(id) ?: return
+        val updated = current.copy(roundUpSource = roundUpSource, updatedAt = Provisional.touchedAt())
+        accountDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putAccount(batch, uid, updated) }
     }
 
     suspend fun setAccountArchived(id: String, archived: Boolean) {
-        accountDao.byId(id)?.let { accountDao.upsert(it.copy(archived = archived, updatedAt = Provisional.touchedAt())) }
-        outbox.enqueue("PATCH", "/api/accounts/$id", buildJsonObject { put("archived", archived) }, entity = "account", rowId = id)
+        val current = accountDao.byId(id) ?: return
+        val updated = current.copy(archived = archived, updatedAt = Provisional.touchedAt())
+        accountDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putAccount(batch, uid, updated) }
     }
 
-    /** Throws [dev.gavenda.yuuka.data.remote.ApiError] with status 409 when the account still has transactions and [includeTransactions] is false. */
+    /** Throws [ApiError] 409 when the account still has transactions and [includeTransactions] is false. */
     suspend fun deleteAccount(id: String, includeTransactions: Boolean = false) {
-        // Whether the account has history is answered from what is cached: a
-        // transaction held here, or a balance that has moved off its starting
-        // one. An account the cache cannot vouch for is queued as it is, and if
-        // the API knows of transactions after all it refuses, late, and the
-        // refresh puts the account back.
-        if (!includeTransactions) {
-            val account = accountDao.byId(id)
-            val cached = transactionDao.countByAccountId(id)
-            if (cached > 0 || (account != null && account.balance != account.startingBalance)) {
-                throw ApiError(409, "Account still has ${if (cached > 0) "$cached transaction(s)" else "transactions"}. Archive it instead, or delete them too.")
-            }
+        val existingTxns = transactionDao.byAccountId(id)
+        if (!includeTransactions && existingTxns.isNotEmpty()) {
+            throw ApiError(409, "Account still has ${existingTxns.size} transaction(s). Archive it instead, or delete them too.")
         }
+
+        // Collect all cascaded deletions: transfer parents, opposite legs + fees, trades, subscriptions.
+        val transferIds = existingTxns.mapNotNull { it.transferId }.distinct()
+        val deletedTxnIds = existingTxns.mapTo(hashSetOf()) { it.id }
+        for (tid in transferIds) {
+            transactionDao.byTransferId(tid).forEach { deletedTxnIds += it.id }
+            transactionDao.feeOf(tid)?.let { deletedTxnIds += it.id }
+            transactionDao.deleteByTransferId(tid)
+            transferDao.deleteById(tid)
+        }
+        val deletedSubs = subscriptionDao.all().filter { it.accountId == id }
+        val deletedTrades = investmentDao.trades().filter { it.accountId == id }
 
         accountDao.deleteById(id)
         transactionDao.deleteByAccountId(id)
-        outbox.enqueue(
-            "DELETE",
-            if (includeTransactions) "/api/accounts/$id?includeTransactions=true" else "/api/accounts/$id",
-            entity = "account",
-            rowId = id,
-        )
+        subscriptionDao.deleteByAccountId(id)
+        investmentDao.deleteTradesByAccountId(id)
+
+        val now = Provisional.touchedAt()
+        val updatedSettings = settingsDao.current()?.takeIf { it.defaultAccountId == id }?.copy(defaultAccountId = null, updatedAt = now)
+        updatedSettings?.let { settingsDao.upsert(it) }
+        val updatedRoundUp = roundUpRuleDao.current()?.takeIf { it.destinationAccountId == id }?.copy(destinationAccountId = null, updatedAt = now)
+        updatedRoundUp?.let { roundUpRuleDao.upsert(it) }
+
+        firestore.commitAsync { uid, batch ->
+            firestore.deleteAccount(batch, uid, id)
+            deletedTxnIds.forEach { firestore.deleteTransaction(batch, uid, it) }
+            transferIds.forEach { firestore.deleteTransfer(batch, uid, it) }
+            deletedSubs.forEach { firestore.deleteSubscription(batch, uid, it.id) }
+            deletedTrades.forEach { firestore.deleteTrade(batch, uid, it.id) }
+            updatedSettings?.let { firestore.putSettings(batch, uid, it) }
+            updatedRoundUp?.let { firestore.putRoundUpRule(batch, uid, it) }
+        }
+        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun createCategory(name: String, kind: CategoryKind, color: String, parentId: String?) {
-        val body = buildJsonObject {
-            put("name", name)
-            put("kind", kind.name)
-            put("color", color)
-            put("parentId", parentId)
-        }
         val id = Ids.new(Ids.CATEGORY)
-        categoryDao.upsert(Provisional.category(id, name, kind.name, color, parentId?.let { categoryDao.byId(it) }))
-        outbox.enqueue("POST", "/api/categories", JsonObject(body + ("id" to JsonPrimitive(id))))
+        val parent = parentId?.let { categoryDao.byId(it) }
+        if (parent?.system != null) throw ApiError(409, "System categories cannot have subcategories.")
+        val entity = Provisional.category(id, name, kind.name, color, parent)
+        categoryDao.upsert(entity)
+        firestore.commitAsync { uid, batch -> firestore.putCategory(batch, uid, entity) }
+        syncRepository.invalidateSummariesOnly()
     }
 
-    /** A child inherits its parent's kind and scope, so only these three fields are ever sent when editing. */
     suspend fun updateCategory(id: String, name: String, kind: CategoryKind, color: String) {
-        val body = buildJsonObject { put("name", name); put("kind", kind.name); put("color", color) }
-        categoryDao.byId(id)?.let { current ->
-            categoryDao.upsert(current.copy(name = name, kind = kind.name, color = color, updatedAt = Provisional.touchedAt()))
+        val current = categoryDao.byId(id) ?: return
+        if (current.system != null) throw ApiError(409, "System categories cannot be edited.")
+        val effectiveKind = current.parentId?.let { categoryDao.byId(it)?.kind } ?: kind.name
+        val now = Provisional.touchedAt()
+        val updated = current.copy(name = name, kind = effectiveKind, color = color, updatedAt = now)
+        categoryDao.upsert(updated)
+        // Children inherit parent's kind if it changed.
+        val children = if (current.parentId == null && current.kind != effectiveKind) {
+            categoryDao.childrenOf(id).map { it.copy(kind = effectiveKind, updatedAt = now) }
+        } else {
+            emptyList()
         }
-        outbox.enqueue("PATCH", "/api/categories/$id", body, entity = "category", rowId = id)
+        if (children.isNotEmpty()) categoryDao.insertAll(children)
+
+        firestore.commitAsync { uid, batch ->
+            firestore.putCategory(batch, uid, updated)
+            children.forEach { firestore.putCategory(batch, uid, it) }
+        }
+        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun setCategoryArchived(id: String, archived: Boolean) {
-        categoryDao.byId(id)?.let { categoryDao.upsert(it.copy(archived = archived, updatedAt = Provisional.touchedAt())) }
-        outbox.enqueue("PATCH", "/api/categories/$id", buildJsonObject { put("archived", archived) }, entity = "category", rowId = id)
+        val current = categoryDao.byId(id) ?: return
+        if (current.system != null) throw ApiError(409, "System categories cannot be archived.")
+        val updated = current.copy(archived = archived, updatedAt = Provisional.touchedAt())
+        categoryDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putCategory(batch, uid, updated) }
+        syncRepository.invalidateSummariesOnly()
     }
 
-    /** Deleting a category never destroys history — the transactions that wore it fall back to uncategorised. */
+    /** Deleting a category never destroys history — transactions & subscriptions fall back to uncategorised; budgets cascade. */
     suspend fun deleteCategory(id: String) {
-        categoryDao.deleteAndUncategorise(id)
-        outbox.enqueue("DELETE", "/api/categories/$id", entity = "category", rowId = id)
+        val current = categoryDao.byId(id) ?: return
+        if (current.system != null) throw ApiError(409, "System categories cannot be deleted.")
+
+        val children = categoryDao.childrenOf(id)
+        val removedIds = (listOf(id) + children.map { it.id }).toSet()
+        val now = Provisional.touchedAt()
+
+        val affectedTxns = transactionDao.all().filter { it.categoryId in removedIds }
+        val affectedTxnTags = affectedTxns.associate { it.id to transactionDao.tagIdsOf(it.id) }
+        val affectedSubs = subscriptionDao.all().filter { it.categoryId in removedIds }
+        val deletedBudgets = budgetDao.all().filter { it.categoryId in removedIds }
+        val updatedRoundUp = roundUpRuleDao.current()?.takeIf { it.categoryId in removedIds }?.copy(categoryId = null, updatedAt = now)
+
+        removedIds.forEach { cid ->
+            categoryDao.deleteAndUncategorise(cid)
+            subscriptionDao.uncategorise(cid)
+            budgetDao.deleteByCategoryId(cid)
+        }
+        updatedRoundUp?.let { roundUpRuleDao.upsert(it) }
+
+        firestore.commitAsync { uid, batch ->
+            removedIds.forEach { firestore.deleteCategory(batch, uid, it) }
+            deletedBudgets.forEach { firestore.deleteBudget(batch, uid, it.id) }
+            affectedTxns.forEach { txn ->
+                val cleared = txn.copy(categoryId = null, categoryName = null, categoryColor = null, updatedAt = now)
+                firestore.putTransaction(batch, uid, cleared, affectedTxnTags[txn.id].orEmpty())
+            }
+            affectedSubs.forEach { sub ->
+                val cleared = sub.copy(categoryId = null, categoryName = null, categoryColor = null, updatedAt = now)
+                firestore.putSubscription(batch, uid, cleared)
+            }
+            updatedRoundUp?.let { firestore.putRoundUpRule(batch, uid, it) }
+        }
+        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun createTag(name: String, color: String) {
         val id = Ids.new(Ids.TAG)
-        tagDao.upsert(Provisional.tag(id, name, color))
-        outbox.enqueue("POST", "/api/tags", buildJsonObject { put("id", id); put("name", name); put("color", color) })
+        val entity = Provisional.tag(id, name, color)
+        tagDao.upsert(entity)
+        firestore.commitAsync { uid, batch -> firestore.putTag(batch, uid, entity) }
     }
 
     suspend fun updateTag(id: String, name: String, color: String) {
-        tagDao.byId(id)?.let { tagDao.upsert(it.copy(name = name, color = color, updatedAt = Provisional.touchedAt())) }
-        outbox.enqueue("PATCH", "/api/tags/$id", buildJsonObject { put("name", name); put("color", color) }, entity = "tag", rowId = id)
+        val current = tagDao.byId(id) ?: return
+        val updated = current.copy(name = name, color = color, updatedAt = Provisional.touchedAt())
+        tagDao.upsert(updated)
+        firestore.commitAsync { uid, batch -> firestore.putTag(batch, uid, updated) }
     }
 
-    /** Only the labels come off: the API never touches the transactions, and the cached chips follow the tag list. */
+    /** Only the label comes off — transactions stay, with this tag removed from their `tagIds`. */
     suspend fun deleteTag(id: String) {
+        val now = Provisional.touchedAt()
+        val affectedTxnIds = transactionDao.allTagLinks().filter { it.tagId == id }.map { it.transactionId }.distinct()
+        val affectedTxns = affectedTxnIds.mapNotNull { tid ->
+            transactionDao.byId(tid)?.let { txn ->
+                val remainingTags = transactionDao.tagIdsOf(tid).filter { it != id }
+                txn.copy(updatedAt = now) to remainingTags
+            }
+        }
+
         tagDao.deleteAndUnlink(id)
-        outbox.enqueue("DELETE", "/api/tags/$id", entity = "tag", rowId = id)
+        firestore.commitAsync { uid, batch ->
+            firestore.deleteTag(batch, uid, id)
+            affectedTxns.forEach { (txn, tags) -> firestore.putTransaction(batch, uid, txn, tags) }
+        }
     }
 }

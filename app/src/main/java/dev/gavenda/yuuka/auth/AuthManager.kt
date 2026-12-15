@@ -2,47 +2,48 @@ package dev.gavenda.yuuka.auth
 
 import android.app.Activity
 import android.content.Context
-import com.auth0.android.Auth0
-import com.auth0.android.authentication.AuthenticationAPIClient
-import com.auth0.android.authentication.AuthenticationException
-import com.auth0.android.authentication.storage.CredentialsManagerException
-import com.auth0.android.authentication.storage.SecureCredentialsManager
-import com.auth0.android.authentication.storage.SharedPreferencesStorage
-import com.auth0.android.callback.Callback
-import com.auth0.android.provider.WebAuthProvider
-import com.auth0.android.result.Credentials
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
 import dev.gavenda.yuuka.R
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+
+private const val TAG = "AuthManager"
 
 sealed interface AuthState {
     data object Loading : AuthState
     data object Unauthenticated : AuthState
-    data class Authenticated(val credentials: Credentials) : AuthState
+    data class Authenticated(val uid: String, val claims: IdTokenClaims) : AuthState
 }
 
 /**
- * Owns the Auth0 session: sign-in, sign-out, restoring credentials on launch,
- * and handing the network layer a fresh access token per request (refreshing
- * it first if it is close to expiring). A Koin singleton, so every screen and
- * the Retrofit auth interceptor observe the same session state.
- *
- * Login and logout need an [Activity] to host the browser tab Auth0 signs in
- * through; everything else — restoring a session, reading the current token —
- * needs only the application [Context] this is constructed with.
+ * Owns the Firebase Authentication session using Android Credential Manager
+ * Google Sign-In. A Koin singleton so every screen and Firestore sync layer
+ * observe the same session state.
  */
 class AuthManager(private val context: Context) {
-    private val account: Auth0 by lazy {
-        Auth0.getInstance(
-            context.getString(R.string.com_auth0_client_id),
-            context.getString(R.string.com_auth0_domain),
-        )
-    }
-
-    private val credentialsManager: SecureCredentialsManager by lazy {
-        SecureCredentialsManager(AuthenticationAPIClient(account), context, SharedPreferencesStorage(context))
-    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val auth: FirebaseAuth = Firebase.auth
+    private val credentialManager: CredentialManager by lazy { CredentialManager.create(context) }
 
     private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
@@ -51,102 +52,65 @@ class AuthManager(private val context: Context) {
     val errors: SharedFlow<String> = _errors
 
     private val _signedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-
-    /**
-     * A sign-out the user asked for, as distinct from a session that merely
-     * expired. Only this one discards unsent work: a token the API rejected is
-     * the same person, who will sign in again and still wants their morning's
-     * spending saved — throwing the queue away there would lose it for a reason
-     * that resolves itself.
-     */
     val signedOut: SharedFlow<Unit> = _signedOut
 
-    init {
-        restoreSession()
+    val currentUid: String? get() = auth.currentUser?.uid
+
+    private val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+        val user = firebaseAuth.currentUser
+        _authState.value = if (user != null) {
+            AuthState.Authenticated(uid = user.uid, claims = user.toClaims())
+        } else {
+            AuthState.Unauthenticated
+        }
     }
 
-    private fun restoreSession() {
-        credentialsManager.getCredentials(object : Callback<Credentials, CredentialsManagerException> {
-            override fun onSuccess(result: Credentials) {
-                _authState.value = AuthState.Authenticated(result)
-            }
-
-            override fun onFailure(error: CredentialsManagerException) {
-                _authState.value = AuthState.Unauthenticated
-            }
-        })
+    init {
+        auth.addAuthStateListener(listener)
     }
 
     fun login(activity: Activity) {
-        WebAuthProvider.login(account)
-            .withScheme(context.getString(R.string.com_auth0_scheme))
-            // offline_access: requests a refresh token for session persistence.
-            .withScope("openid profile email offline_access")
-            // The API only accepts tokens addressed to it; without this the token
-            // Auth0 issues cannot be verified against AUTH0_AUDIENCE server-side.
-            .withAudience(context.getString(R.string.auth0_audience))
-            .start(
-                activity,
-                object : Callback<Credentials, AuthenticationException> {
-                    override fun onSuccess(result: Credentials) {
-                        credentialsManager.saveCredentials(result)
-                        _authState.value = AuthState.Authenticated(result)
-                    }
+        scope.launch {
+            try {
+                val webClientId = activity.getString(R.string.default_web_client_id)
+                val googleIdOption = GetGoogleIdOption.Builder()
+                    .setFilterByAuthorizedAccounts(false)
+                    .setServerClientId(webClientId)
+                    .setAutoSelectEnabled(true)
+                    .build()
 
-                    override fun onFailure(error: AuthenticationException) {
-                        _errors.tryEmit(error.getDescription())
-                    }
-                },
-            )
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+
+                val result = credentialManager.getCredential(activity, request)
+                val credential = result.credential
+                if (credential is CustomCredential &&
+                    credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                ) {
+                    val googleCredential = GoogleIdTokenCredential.createFrom(credential.data)
+                    val firebaseCredential = GoogleAuthProvider.getCredential(googleCredential.idToken, null)
+                    auth.signInWithCredential(firebaseCredential).await()
+                } else {
+                    _errors.tryEmit("Unexpected sign-in credential type.")
+                }
+            } catch (_: GetCredentialCancellationException) {
+                // User dismissed the Google Sign-In sheet.
+            } catch (e: GetCredentialException) {
+                Log.w(TAG, "Google Sign-In failed", e)
+                _errors.tryEmit(e.errorMessage?.toString() ?: "Google Sign-In failed.")
+            } catch (e: Exception) {
+                Log.w(TAG, "Firebase sign-in failed", e)
+                _errors.tryEmit(e.message ?: "Sign-in failed.")
+            }
+        }
     }
 
     fun logout(activity: Activity) {
-        WebAuthProvider.logout(account)
-            .withScheme(context.getString(R.string.com_auth0_scheme))
-            .start(
-                activity,
-                object : Callback<Void?, AuthenticationException> {
-                    override fun onSuccess(result: Void?) {
-                        credentialsManager.clearCredentials()
-                        _authState.value = AuthState.Unauthenticated
-                        _signedOut.tryEmit(Unit)
-                    }
-
-                    override fun onFailure(error: AuthenticationException) {
-                        // A failed remote logout should not trap the user signed in locally.
-                        credentialsManager.clearCredentials()
-                        _authState.value = AuthState.Unauthenticated
-                        _signedOut.tryEmit(Unit)
-                        _errors.tryEmit(error.getDescription())
-                    }
-                },
-            )
-    }
-
-    /**
-     * Drops the local session without contacting Auth0 — for when the API itself
-     * rejects the access token as unauthorised (expired beyond refresh, revoked),
-     * mirroring the `onUnauthorized` handler `src/lib/api.ts` installs.
-     */
-    fun signOutLocally() {
-        credentialsManager.clearCredentials()
-        _authState.value = AuthState.Unauthenticated
-    }
-
-    /** A valid access token, refreshed first if it is close to expiring, or null if there is no session. */
-    suspend fun getValidAccessToken(): String? {
-        if (!credentialsManager.hasValidCredentials()) return null
-
-        return suspendCancellableCoroutine { continuation ->
-            credentialsManager.getCredentials(object : Callback<Credentials, CredentialsManagerException> {
-                override fun onSuccess(result: Credentials) {
-                    continuation.resume(result.accessToken)
-                }
-
-                override fun onFailure(error: CredentialsManagerException) {
-                    continuation.resume(null)
-                }
-            })
+        scope.launch {
+            auth.signOut()
+            runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+            _signedOut.tryEmit(Unit)
         }
     }
 }

@@ -11,8 +11,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -50,6 +54,10 @@ class MainActivity : ComponentActivity() {
 
             YuukaTheme(darkTheme = darkTheme) {
                 val authState by authManager.authState.collectAsStateWithLifecycle()
+                val authSnackbar = remember { SnackbarHostState() }
+                LaunchedEffect(authManager) {
+                    authManager.errors.collect { message -> authSnackbar.showSnackbar(message) }
+                }
 
                 // The XML theme follows the system, but the in-app theme mode can override it, so
                 // without a Surface nothing paints the Compose scheme's background or sets a content
@@ -69,7 +77,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            is AuthState.Unauthenticated -> AuthScreen(onLogin = { authManager.login(this@MainActivity) })
+                            is AuthState.Unauthenticated -> {
+                                AuthScreen(onLogin = { authManager.login(this@MainActivity) })
+                                SnackbarHost(
+                                    hostState = authSnackbar,
+                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                )
+                            }
 
                             is AuthState.Authenticated -> YuukaApp(onSignOut = { authManager.logout(this@MainActivity) })
                         }

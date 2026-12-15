@@ -6,9 +6,12 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SubscriptionDao {
-    /** The soonest first, with paused ones after — the same order the API answers in. */
+    /** The soonest first, with paused ones after. */
     @Query("SELECT * FROM subscriptions ORDER BY enabled DESC, nextRunOn ASC, payee COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<SubscriptionEntity>>
+
+    @Query("SELECT * FROM subscriptions ORDER BY enabled DESC, nextRunOn ASC, payee COLLATE NOCASE ASC")
+    suspend fun all(): List<SubscriptionEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(subscriptions: List<SubscriptionEntity>)
@@ -21,6 +24,12 @@ interface SubscriptionDao {
 
     @Query("DELETE FROM subscriptions WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM subscriptions WHERE accountId = :accountId")
+    suspend fun deleteByAccountId(accountId: String)
+
+    @Query("UPDATE subscriptions SET categoryId = NULL, categoryName = NULL, categoryColor = NULL WHERE categoryId = :categoryId")
+    suspend fun uncategorise(categoryId: String)
 
     @Query("DELETE FROM subscriptions")
     suspend fun clear()

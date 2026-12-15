@@ -6,7 +6,7 @@ import dev.gavenda.yuuka.data.model.PricePoint
 import dev.gavenda.yuuka.data.model.Security
 import dev.gavenda.yuuka.data.model.Trade
 
-/** Every PSE stock at its latest close, every UITF at its latest NAVPU and every ETF looked up; replaced whole from the API. */
+/** Every PSE stock at its latest close, every UITF at its latest NAVPU and every ETF looked up. */
 @Entity(tableName = "securities")
 data class SecurityEntity(
     @PrimaryKey val symbol: String,
@@ -17,9 +17,12 @@ data class SecurityEntity(
     val logoUrl: String?,
     val kind: String,
     val provider: String?,
+    val providerId: Int? = null,
     val classification: String?,
     val currency: String,
     val exchange: String?,
+    val logoCheckedAt: String? = null,
+    val updatedAt: String = "",
 )
 
 @Entity(tableName = "trades")
@@ -41,7 +44,7 @@ data class TradeEntity(
     val updatedAt: String,
 )
 
-/** A stock's daily closes, folded in as a holding's screen asks for them. */
+/** A security's daily closes. */
 @Entity(tableName = "stock_prices", primaryKeys = ["symbol", "day"])
 data class StockPriceEntity(
     val symbol: String,
@@ -49,7 +52,42 @@ data class StockPriceEntity(
     val close: Long,
 )
 
-fun Security.toEntity() = SecurityEntity(symbol, name, price, changeBp, asOf, logoUrl, kind, provider, classification, currency, exchange)
+/** Weekdays PHISIX had no close for, so backfill does not ask again. */
+@Entity(tableName = "stock_price_gaps", primaryKeys = ["symbol", "day"])
+data class StockPriceGapEntity(
+    val symbol: String,
+    val day: String,
+)
+
+/** Trust entities scraped from uitf.com.ph. */
+@Entity(tableName = "fund_providers")
+data class FundProviderEntity(
+    @PrimaryKey val id: Int,
+    val name: String,
+    val checkedAt: String? = null,
+)
+
+fun Security.toEntity(
+    providerId: Int? = null,
+    logoCheckedAt: String? = null,
+    updatedAt: String = "",
+) = SecurityEntity(
+    symbol = symbol,
+    name = name,
+    price = price,
+    changeBp = changeBp,
+    asOf = asOf,
+    logoUrl = logoUrl,
+    kind = kind,
+    provider = provider,
+    providerId = providerId,
+    classification = classification,
+    currency = currency,
+    exchange = exchange,
+    logoCheckedAt = logoCheckedAt,
+    updatedAt = updatedAt,
+)
+
 fun SecurityEntity.toDomain() = Security(symbol, name, price, changeBp, asOf, logoUrl, kind, provider, classification, currency, exchange)
 
 fun Trade.toEntity() = TradeEntity(
