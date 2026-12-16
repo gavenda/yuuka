@@ -5,8 +5,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import org.koin.compose.koinInject
  * "Yes, update now" or "No, later". Updating downloads it in the dialog, then hands over to Android's installer.
  * If Android does not yet let Yuuka install apps, the first press opens that setting instead.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun UpdateDialog(updater: AppUpdater = koinInject()) {
     LaunchedEffect(updater) { updater.checkOnce() }
@@ -59,9 +61,9 @@ fun UpdateDialog(updater: AppUpdater = koinInject()) {
                     Text(stringResource(R.string.update_downloading))
                     val progress = downloading.progress
                     if (progress != null) {
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                     } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
             } else {
@@ -84,11 +86,21 @@ fun UpdateDialog(updater: AppUpdater = koinInject()) {
                     else context.startActivity(updater.installPermissionIntent())
                 },
             ) {
-                Text(stringResource(if (state is UpdateState.Failed) R.string.action_yes_try_again else R.string.action_yes_update))
+                Text(
+                    stringResource(
+                        when {
+                            !canInstall -> R.string.action_open_settings
+                            state is UpdateState.Failed -> R.string.action_yes_try_again
+                            else -> R.string.action_yes_update
+                        },
+                    ),
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = updater::dismiss) { Text(stringResource(R.string.action_no_later)) }
+            TextButton(onClick = updater::dismiss) {
+                Text(stringResource(if (downloading != null) R.string.action_cancel else R.string.action_no_later))
+            }
         },
     )
 }

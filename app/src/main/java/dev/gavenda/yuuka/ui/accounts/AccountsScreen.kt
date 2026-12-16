@@ -1,6 +1,11 @@
 package dev.gavenda.yuuka.ui.accounts
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
@@ -103,15 +109,36 @@ internal fun AccountsScreenContent(
             ) {
                 WithSnackbarOverlay {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(state.matches, key = { it.id }) { account ->
-                            ListItem(
-                                onClick = { switchForm { creating = false; editing = account } },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                                content = { Text(if (account.archived) stringResource(R.string.name_archived, account.name) else account.name) },
-                                supportingContent = account.typeName?.let { { Text(it) } },
-                                trailingContent = { MoneyText(account.balance, tone = MoneyTone.SIGNED_ALERT, currency = account.currency, style = MaterialTheme.typography.bodyLarge) },
-                            )
+                        if (state.matches.isEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        stringResource(if (state.searchText.isNotBlank()) R.string.accounts_search_empty_title else R.string.accounts_empty_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        stringResource(if (state.searchText.isNotBlank()) R.string.accounts_search_empty_description else R.string.accounts_empty_description),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(state.matches, key = { it.id }) { account ->
+                                ListItem(
+                                    onClick = { switchForm { creating = false; editing = account } },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                                    content = { Text(if (account.archived) stringResource(R.string.name_archived, account.name) else account.name) },
+                                    supportingContent = account.typeName?.let { { Text(it) } },
+                                    trailingContent = { MoneyText(account.balance, tone = MoneyTone.SIGNED_ALERT, currency = account.currency, style = MaterialTheme.typography.bodyLarge) },
+                                )
+                            }
                         }
                     }
                 }
@@ -134,8 +161,30 @@ internal fun AccountsScreenContent(
             // one type and the next comes from the header's own padding.
             verticalArrangement = Arrangement.spacedBy(SegmentedGap),
         ) {
-            if (state.groups.isEmpty()) {
-                item { EmptyState(stringResource(R.string.accounts_empty_title), YuukaMood.Attentive, modifier = Modifier.fillParentMaxHeight(), description = stringResource(R.string.accounts_empty_description)) }
+            if (!state.loaded) {
+                item {
+                    Box(modifier = Modifier.fillParentMaxHeight().fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularWavyProgressIndicator()
+                    }
+                }
+            } else if (state.groups.isEmpty()) {
+                item {
+                    if (state.searchText.isNotBlank()) {
+                        EmptyState(
+                            stringResource(R.string.accounts_search_empty_title),
+                            YuukaMood.Uneasy,
+                            modifier = Modifier.fillParentMaxHeight(),
+                            description = stringResource(R.string.accounts_search_empty_description),
+                        )
+                    } else {
+                        EmptyState(
+                            stringResource(R.string.accounts_empty_title),
+                            YuukaMood.Attentive,
+                            modifier = Modifier.fillParentMaxHeight(),
+                            description = stringResource(R.string.accounts_empty_description),
+                        )
+                    }
+                }
             } else {
                 state.groups.forEach { group ->
                     item(key = "type:${group.id}") {
@@ -269,17 +318,25 @@ private fun AccountCard(
     onToggleArchive: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val adjustLabel = stringResource(R.string.cd_adjust_balance_item, account.name)
+    val archiveLabel = stringResource(if (account.archived) R.string.cd_restore_item else R.string.cd_archive_item, account.name)
+    val deleteLabel = stringResource(R.string.cd_delete_item, account.name)
     SwipeToRevealActions(
         modifier = Modifier.fillMaxWidth(),
+        accessibilityActions = listOf(
+            CustomAccessibilityAction(adjustLabel) { onAdjust(); true },
+            CustomAccessibilityAction(archiveLabel) { onToggleArchive(); true },
+            CustomAccessibilityAction(deleteLabel) { onDelete(); true },
+        ),
         actions = {
-            ActionIconButton(ActionIcon.ADJUST, stringResource(R.string.cd_adjust_balance_item, account.name), onAdjust)
+            ActionIconButton(ActionIcon.ADJUST, adjustLabel, onAdjust)
             ActionIconButton(
                 if (account.archived) ActionIcon.RESTORE else ActionIcon.ARCHIVE,
-                stringResource(R.string.cd_archive_item, account.name),
+                archiveLabel,
                 onToggleArchive,
                 loading = archiving,
             )
-            ActionIconButton(ActionIcon.DELETE, stringResource(R.string.cd_delete_item, account.name), onDelete, danger = true)
+            ActionIconButton(ActionIcon.DELETE, deleteLabel, onDelete, danger = true)
         },
     ) {
         // One of a type's rows rather than a card of its own: square where it meets its neighbours,
@@ -296,8 +353,21 @@ private fun AccountCard(
                         if (account.archived) stringResource(R.string.name_archived, account.name) else account.name,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(currencyName(account.currency), style = MaterialTheme.typography.bodySmall)
-                    MoneyText(account.balance, tone = MoneyTone.SIGNED_ALERT, currency = account.currency, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        currencyName(account.currency),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    MoneyText(
+                        account.balance,
+                        tone = if (selected) MoneyTone.NEUTRAL else MoneyTone.SIGNED_ALERT,
+                        currency = account.currency,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
                 AccountLogo(account.name, account.bank, account.logoUrl, account.logoInvertDark, size = 22)
             }
@@ -416,9 +486,16 @@ private fun AccountFormContent(
             YuukaTextField(value = logoUrl, onValueChange = { logoUrl = it }, label = stringResource(R.string.label_logo_url), singleLine = true, field = logoField)
 
             // Shown under Custom whether or not a logo is entered; it has no effect until the account has one.
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(value = invertDark, role = Role.Switch, onValueChange = { invertDark = it })
+                    .padding(vertical = 4.dp),
+            ) {
                 Text(stringResource(R.string.invert_colours_dark_mode), modifier = Modifier.weight(1f))
-                YuukaSwitch(checked = invertDark, onCheckedChange = { invertDark = it })
+                YuukaSwitch(checked = invertDark, onCheckedChange = null)
             }
         }
 
@@ -450,7 +527,10 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
         onDismissRequest = { if (!submitting) onCancel() },
         title = { Text(stringResource(R.string.adjust_balance)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     stringResource(R.string.adjust_balance_description, account.name, formatMoney(account.balance, account.currency)),
                     style = MaterialTheme.typography.bodyMedium,
@@ -471,9 +551,10 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
                     Text(
                         stringResource(
                             if (difference > 0) R.string.adjust_balance_logs_income else R.string.adjust_balance_logs_expense,
-                            formatMoney(difference, account.currency),
+                            formatMoney(kotlin.math.abs(difference), account.currency),
                         ),
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -487,10 +568,10 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
             }
         },
         confirmButton = {
-            Button(
+            TextButton(
                 enabled = !submitting && form.valid(balanceField, payeeField),
                 onClick = {
-                    val target = targetMinor ?: return@Button
+                    val target = targetMinor ?: return@TextButton
                     onSave(target, payee.trim())
                 },
             ) {
@@ -510,7 +591,7 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
 private fun AccountsScreenPreview() {
     ScreenPreview {
         AccountsScreenContent(
-            AccountsUiState(accounts = PreviewData.accounts, accountTypes = PreviewData.accountTypes, netWorth = PreviewData.summary.netWorth),
+            AccountsUiState(accounts = PreviewData.accounts, accountTypes = PreviewData.accountTypes, netWorth = PreviewData.summary.netWorth, loaded = true),
         )
     }
 }

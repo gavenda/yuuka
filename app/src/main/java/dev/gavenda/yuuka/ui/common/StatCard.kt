@@ -3,6 +3,7 @@ package dev.gavenda.yuuka.ui.common
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -16,6 +17,7 @@ import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
 enum class StatTone { Surface, Secondary, Tertiary }
 
 /** One hero figure per view: everything else on the screen explains it. Mirrors `StatCard.vue`. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun StatCard(
     label: String,
@@ -27,7 +29,7 @@ fun StatCard(
     hero: Boolean = false,
     /** False renders the value like an ordinary figure instead of the usual hero-ish emphasis — for a stat among many, not the one the card is about. */
     emphasized: Boolean = true,
-    /** Non-null gives the card Material's press ripple, purely for touch feedback — pass `{}` where no action is needed. */
+    /** When non-null, makes the card clickable with Material's press ripple. Leave null for read-only stats. */
     onClick: (() -> Unit)? = null,
     /** Draws the card on a secondary or tertiary container, with its figure in the container's own content colour. */
     tone: StatTone = StatTone.Surface,
@@ -39,15 +41,17 @@ fun StatCard(
     val tinted = tone != StatTone.Surface
     val scheme = MaterialTheme.colorScheme
     val cardColors = when (tone) {
-        StatTone.Surface -> CardDefaults.cardColors()
+        StatTone.Surface -> CardDefaults.cardColors(containerColor = scheme.surfaceContainer, contentColor = scheme.onSurface)
         StatTone.Secondary -> CardDefaults.cardColors(containerColor = scheme.secondaryContainer, contentColor = scheme.onSecondaryContainer)
         StatTone.Tertiary -> CardDefaults.cardColors(containerColor = scheme.tertiaryContainer, contentColor = scheme.onTertiaryContainer)
     }
 
     val content: @Composable ColumnScope.() -> Unit = {
+        val secondaryColor = if (tinted) LocalContentColor.current.copy(alpha = 0.8f) else scheme.onSurfaceVariant
         Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = secondaryColor,
         )
         MoneyText(
             amount = amount,
@@ -56,8 +60,8 @@ fun StatCard(
             tone = if (signed && !tinted) MoneyTone.SIGNED else MoneyTone.NEUTRAL,
             style = when {
                 !emphasized -> MaterialTheme.typography.bodyLarge
-                hero -> MaterialTheme.typography.displaySmall
-                else -> MaterialTheme.typography.headlineMedium
+                hero -> MaterialTheme.typography.displaySmallEmphasized
+                else -> MaterialTheme.typography.headlineMediumEmphasized
             },
         )
         if (caption != null) {
@@ -65,6 +69,7 @@ fun StatCard(
                 text = caption,
                 modifier = Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
+                color = secondaryColor,
             )
         }
     }

@@ -33,6 +33,7 @@ import dev.gavenda.yuuka.ui.settings.SettingsGroupContainer
 import dev.gavenda.yuuka.ui.settings.SettingsGroupHeader
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
+import dev.gavenda.yuuka.domain.formatMoney
 import dev.gavenda.yuuka.domain.groupForPicker
 import dev.gavenda.yuuka.data.model.CategoryKind
 import dev.gavenda.yuuka.ui.common.PreviewData
@@ -115,80 +116,113 @@ internal fun SaveTheChangeScreenContent(
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Section 1: Round-ups
-            SettingsGroupHeader(title = "Round-ups")
-            SettingsGroupContainer {
-                ExpressiveSwitchSettingItem(
-                    icon = R.drawable.savings_fill_48px,
-                    title = stringResource(R.string.save_the_change_enabled),
-                    subtitle = stringResource(R.string.save_the_change_description),
-                    checked = enabledDraft,
-                    onCheckedChange = {
-                        enabledDraft = it
-                        if (it) destinationField.touch()
-                        persist(it, roundToDraft, destinationDraft, categoryDraft)
-                    },
-                    position = ItemPosition.Top,
-                )
-                ExpressiveButtonGroupSettingItem(
-                    icon = R.drawable.calculate_48px,
-                    title = stringResource(R.string.round_to_label),
-                    subtitle = "How far each purchase is rounded up",
-                    options = listOf(1000L, 10000L),
-                    selectedOption = roundToDraft,
-                    onOptionSelected = {
-                        roundToDraft = it
-                        persist(enabledDraft, it, destinationDraft, categoryDraft)
-                    },
-                    labelProvider = { stringResource(if (it == 1000L) R.string.round_to_ten else R.string.round_to_hundred) },
-                    position = ItemPosition.Bottom,
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.save_the_change_section_round_ups))
+                SettingsGroupContainer {
+                    ExpressiveSwitchSettingItem(
+                        icon = R.drawable.savings_fill_48px,
+                        title = stringResource(R.string.save_the_change_enabled),
+                        subtitle = stringResource(R.string.save_the_change_description),
+                        checked = enabledDraft,
+                        onCheckedChange = {
+                            enabledDraft = it
+                            if (it) destinationField.touch()
+                            persist(it, roundToDraft, destinationDraft, categoryDraft)
+                        },
+                        position = ItemPosition.Top,
+                    )
+                    ExpressiveButtonGroupSettingItem(
+                        icon = R.drawable.calculate_48px,
+                        title = stringResource(R.string.round_to_label),
+                        subtitle = stringResource(R.string.save_the_change_round_to_subtitle),
+                        options = listOf(1000L, 10000L),
+                        selectedOption = roundToDraft,
+                        onOptionSelected = {
+                            roundToDraft = it
+                            persist(enabledDraft, it, destinationDraft, categoryDraft)
+                        },
+                        labelProvider = { stringResource(if (it == 1000L) R.string.round_to_ten else R.string.round_to_hundred) },
+                        position = ItemPosition.Bottom,
+                    )
+                }
+                val samplePurchase = 4350L
+                val sampleRounded = ((samplePurchase / roundToDraft) + 1) * roundToDraft
+                Text(
+                    stringResource(
+                        R.string.save_the_change_example,
+                        formatMoney(samplePurchase, "PHP"),
+                        formatMoney(sampleRounded, "PHP"),
+                        formatMoney(sampleRounded - samplePurchase, "PHP"),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
                 )
             }
 
             // Section 2: Accounts — which ones round up, and the one the change lands in.
             val sourceAccounts = state.accounts.filter { it.roundUpSource }
-            SettingsGroupHeader(title = "Accounts")
-            SettingsGroupContainer {
-                SelectionSettingRow(
-                    icon = R.drawable.wallet_48px,
-                    title = stringResource(R.string.round_up_purchases_account_label),
-                    // A couple of names read better than a count; a longer list would be a wall of text, so it is counted instead.
-                    value = when {
-                        sourceAccounts.isEmpty() -> stringResource(R.string.save_the_change_no_accounts)
-                        sourceAccounts.size <= 2 -> sourceAccounts.joinToString { it.name }
-                        else -> pluralStringResource(R.plurals.round_up_accounts_count, sourceAccounts.size, sourceAccounts.size)
-                    },
-                    position = ItemPosition.Top,
-                    onClick = { isSourceSheetOpen = true },
-                )
-                SelectionSettingRow(
-                    icon = R.drawable.account_balance_wallet_fill_48px,
-                    title = stringResource(R.string.destination_account),
-                    value = state.accounts.firstOrNull { it.id == destinationDraft }?.name ?: chooseAnAccountLabel,
-                    position = ItemPosition.Bottom,
-                    onClick = {
-                        destinationField.touch()
-                        isAccountSheetOpen = true
-                    },
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.save_the_change_section_accounts))
+                SettingsGroupContainer {
+                    SelectionSettingRow(
+                        icon = R.drawable.wallet_48px,
+                        title = stringResource(R.string.round_up_purchases_account_label),
+                        // A couple of names read better than a count; a longer list would be a wall of text, so it is counted instead.
+                        value = when {
+                            sourceAccounts.isEmpty() -> stringResource(R.string.save_the_change_no_accounts)
+                            sourceAccounts.size <= 2 -> sourceAccounts.joinToString { it.name }
+                            else -> pluralStringResource(R.plurals.round_up_accounts_count, sourceAccounts.size, sourceAccounts.size)
+                        },
+                        position = ItemPosition.Top,
+                        onClick = { isSourceSheetOpen = true },
+                    )
+                    SelectionSettingRow(
+                        icon = R.drawable.account_balance_wallet_fill_48px,
+                        title = stringResource(R.string.destination_account),
+                        value = state.accounts.firstOrNull { it.id == destinationDraft }?.name ?: chooseAnAccountLabel,
+                        position = ItemPosition.Bottom,
+                        onClick = {
+                            destinationField.touch()
+                            isAccountSheetOpen = true
+                        },
+                    )
+                }
+                FieldError(destinationField.error, modifier = Modifier.padding(horizontal = 8.dp))
+                if (enabledDraft && sourceAccounts.isEmpty() && destinationField.error == null) {
+                    Text(
+                        stringResource(R.string.save_the_change_no_sources_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+                Text(
+                    stringResource(R.string.save_the_change_accounts_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
                 )
             }
-            FieldError(destinationField.error, modifier = Modifier.padding(horizontal = 8.dp))
 
             // Section 3: Category
             val selectedCategoryLabel =
                 state.categoryGroups.flatMap { listOf(it.parent) + it.children }.firstOrNull { it.id == categoryDraft }?.name
                     ?: uncategorizedLabel
-            SettingsGroupHeader(title = "Category")
-            SettingsGroupContainer {
-                SelectionSettingRow(
-                    icon = R.drawable.category_fill_48px,
-                    title = stringResource(R.string.label_cashflow_category),
-                    value = selectedCategoryLabel,
-                    position = ItemPosition.Single,
-                    onClick = { isCategorySheetOpen = true },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.save_the_change_section_category))
+                SettingsGroupContainer {
+                    SelectionSettingRow(
+                        icon = R.drawable.category_fill_48px,
+                        title = stringResource(R.string.label_cashflow_category),
+                        value = selectedCategoryLabel,
+                        position = ItemPosition.Single,
+                        onClick = { isCategorySheetOpen = true },
+                    )
+                }
             }
         }
     }
@@ -219,6 +253,7 @@ internal fun SaveTheChangeScreenContent(
             title = stringResource(R.string.save_the_change_choose_accounts),
             onDismiss = { isSourceSheetOpen = false },
             dismissLabel = stringResource(R.string.action_done),
+            selectable = false,
         ) {
             itemsIndexed(state.accounts) { index, account ->
                 ExpressiveModalSelectionItem(
@@ -227,6 +262,7 @@ internal fun SaveTheChangeScreenContent(
                     subtitle = account.typeName,
                     isSelected = account.roundUpSource,
                     position = positionInGroup(index, state.accounts.lastIndex),
+                    multiSelect = true,
                     onClick = {
                         scope.launch {
                             try {
@@ -284,12 +320,19 @@ private fun SelectionSettingRow(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(painterResource(icon), contentDescription = null)
+            Icon(painterResource(icon), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(value, style = MaterialTheme.typography.bodyMedium)
+                Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            Spacer(modifier = Modifier.width(16.dp))
+            Icon(
+                painterResource(R.drawable.keyboard_arrow_right_48px),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

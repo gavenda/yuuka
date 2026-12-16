@@ -23,7 +23,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,6 +86,7 @@ private val RAIL_PRINT_WIDTH = 220.dp
  * The items are one scrolling column rather than direct children of the rail, which lays out its
  * children without scrolling: on a short window the open rail would otherwise run off the bottom.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun YuukaNavRail(
     docked: Boolean,
@@ -100,9 +104,21 @@ fun YuukaNavRail(
 ) {
     val expanded = state.targetValue == WideNavigationRailValue.Expanded
     val afterChoice = { if (!docked && expanded) onExpandedChange(false) }
+    val activeSecondary = remember(currentRoute) {
+        NAV_GROUPS.asSequence().flatMap { it.items }.firstOrNull { it.isCurrent(currentRoute) }
+            ?: DetailDestination.SETTINGS.takeIf { it.isCurrent(currentRoute) }?.let {
+                NavItem(it.route, it.labelRes, it.icon, it.iconSelected, it::isCurrent)
+            }
+    }
+    val lastPinned = remember { arrayOfNulls<NavItem>(1) }
+    if (activeSecondary != null) lastPinned[0] = activeSecondary
 
     val header: @Composable () -> Unit = {
-        val printAlpha by animateFloatAsState(if (expanded) 1f else 0f, label = "railPrint")
+        val printAlpha by animateFloatAsState(
+            targetValue = if (expanded) 1f else 0f,
+            animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+            label = "railPrint",
+        )
         Column {
             // The app's mark, in either state, with its name and version beside it once the rail is open. It
             // is a mark rather than a control — no click, and never the menu button beneath it — so nothing
@@ -125,8 +141,8 @@ fun YuukaNavRail(
                 )
                 AnimatedVisibility(
                     visible = expanded,
-                    enter = fadeIn() + expandHorizontally(),
-                    exit = fadeOut() + shrinkHorizontally(),
+                    enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) + expandHorizontally(MaterialTheme.motionScheme.defaultSpatialSpec()),
+                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + shrinkHorizontally(MaterialTheme.motionScheme.fastSpatialSpec()),
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -141,6 +157,7 @@ fun YuukaNavRail(
                         Text(
                             "v${BuildConfig.VERSION_NAME}",
                             style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             modifier = Modifier.alignByBaseline(),
                         )
@@ -159,11 +176,15 @@ fun YuukaNavRail(
 
     val items: @Composable () -> Unit = {
         // The rail spaces its children apart while slim and packs them once open; do the same by hand.
-        val spacing by animateDpAsState(if (expanded) 0.dp else 4.dp, label = "railItemSpacing")
+        val spacing by animateDpAsState(
+            targetValue = if (expanded) 0.dp else 4.dp,
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            label = "railItemSpacing",
+        )
 
         // The rail measures its content to the space under the header, then places it a header gap lower
         // still, so without the gap taken back here the foot would sit under the rail's bottom edge.
-        Column(modifier = Modifier.fillMaxHeight().padding(bottom = RAIL_HEADER_GAP + 16.dp)) {
+        Column(modifier = Modifier.fillMaxHeight().padding(bottom = RAIL_HEADER_GAP)) {
             Column(
                 modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(spacing),
@@ -181,17 +202,41 @@ fun YuukaNavRail(
                     )
                 }
 
+                // When collapsed on a non-daily destination (Overview, Budget, Settings, etc.), pin it
+                // below a subtle divider so the slim rail still shows where the user is without adding a top bar.
+                AnimatedVisibility(
+                    visible = !expanded && activeSecondary != null,
+                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    val pinned = lastPinned[0] ?: return@AnimatedVisibility
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+                        RailItem(
+                            label = stringResource(pinned.labelRes),
+                            icon = pinned.iconSelected,
+                            selected = true,
+                            expanded = false,
+                            onClick = {
+                                onNavigate(pinned.route)
+                                afterChoice()
+                            },
+                        )
+                    }
+                }
+
                 // Everything past the daily destinations lives behind the menu, under the headings of NAV_GROUPS.
                 AnimatedVisibility(
                     visible = expanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
+                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                 ) {
                     Column {
                         NAV_GROUPS.forEach { group ->
                             Text(
                                 stringResource(group.labelRes),
                                 style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 32.dp, top = 16.dp, bottom = 8.dp),
                             )
                             group.items.forEach { item ->
@@ -273,13 +318,12 @@ fun YuukaNavRail(
                 // Only in the open rail, which grows out of nothing rather than appearing.
                 AnimatedVisibility(
                     visible = expanded && claims != null,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut(),
+                    enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                 ) {
                     Card(
                         modifier = Modifier.padding(vertical = 16.dp, horizontal = 24.dp),
-                        onClick = {},
-                        shape = ShapeXl,
+                        shape = MaterialTheme.shapes.extraLarge,
                     ) {
                         AccountSummary(
                             claims = claims,
@@ -308,6 +352,7 @@ fun YuukaNavRail(
  * slim, an extended one when open. Its slot opens when a screen brings a button and closes when the last
  * one goes, sliding the destinations with it.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RailFab(slot: RailSlot<FabEntry>, railExpanded: Boolean, afterRun: () -> Unit) {
     val entry = slot.value
@@ -317,8 +362,8 @@ private fun RailFab(slot: RailSlot<FabEntry>, railExpanded: Boolean, afterRun: (
 
     AnimatedVisibility(
         visible = entry != null,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
+        enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
     ) {
         val shown = lastShown[0] ?: return@AnimatedVisibility
         ExtendedFloatingActionButton(
@@ -327,12 +372,10 @@ private fun RailFab(slot: RailSlot<FabEntry>, railExpanded: Boolean, afterRun: (
                 afterRun()
             },
             expanded = railExpanded,
-            icon = { Icon(painterResource(shown.icon), contentDescription = null) },
+            elevation = FloatingActionButtonDefaults.loweredElevation(),
+            icon = { Icon(painterResource(shown.icon), contentDescription = if (railExpanded) null else shown.label) },
             text = { Text(shown.label) },
-            // A collapsed button shows only its icon, so the label has to be said some other way.
-            modifier = Modifier
-                .padding(start = 20.dp, top = 12.dp)
-                .semantics { contentDescription = shown.label },
+            modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 8.dp, bottom = 8.dp),
         )
     }
 }
@@ -354,7 +397,7 @@ private fun RailItem(
         selected = selected,
         onClick = onClick,
         icon = { Icon(painterResource(icon), contentDescription = if (labelled) null else slimDescription) },
-        label = if (labelled) ({ Text(label) }) else null,
+        label = if (labelled) ({ Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }) else null,
         railExpanded = expanded,
     )
 }
@@ -382,6 +425,7 @@ fun AccountSummary(claims: IdTokenClaims?, fallbackName: String, modifier: Modif
                 Text(
                     claims.email,
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 data class BudgetUiState(
     val month: String = currentMonth(),
     val currency: String = DEFAULT_CURRENCY,
+    val budgetMode: BudgetMode = BudgetMode.fixed,
     val summary: Summary? = null,
     val expenseBreakdown: List<CategoryBreakdown> = emptyList(),
     val incomeBreakdown: List<CategoryBreakdown> = emptyList(),
@@ -58,6 +59,7 @@ class BudgetViewModel(
         BudgetUiState(
             month = currentMonthValue,
             currency = settings?.displayCurrency ?: DEFAULT_CURRENCY,
+            budgetMode = settings?.budgetMode ?: BudgetMode.fixed,
             summary = summary,
             expenseBreakdown = expense,
             incomeBreakdown = income,

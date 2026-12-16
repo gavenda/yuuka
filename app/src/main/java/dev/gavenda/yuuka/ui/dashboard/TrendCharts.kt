@@ -2,6 +2,7 @@ package dev.gavenda.yuuka.ui.dashboard
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Card
@@ -146,6 +147,7 @@ internal fun IncomeSpendChart(months: List<TrendMonth>, currency: String, modifi
                                 "${stringResource(R.string.label_spent)}: ${visibility.displayMoney(entry.expenses, currency)}",
                                 "${stringResource(R.string.dashboard_trend_net)}: ${visibility.displayMoney(entry.net, currency)}",
                             ),
+                            onDismiss = { selected = null },
                         )
                     }
                 }
@@ -216,6 +218,17 @@ internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier:
                                     val index = if (spacing > 0) ((offset.x - pad) / spacing + 0.5f).toInt().coerceIn(0, months.size - 1) else 0
                                     selected = if (selected == index) null else index
                                 }
+                            }
+                            .pointerInput(months.size, widthPx) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        selected = if (spacing > 0) ((offset.x - pad) / spacing + 0.5f).toInt().coerceIn(0, months.size - 1) else 0
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        selected = if (spacing > 0) ((change.position.x - pad) / spacing + 0.5f).toInt().coerceIn(0, months.size - 1) else 0
+                                    },
+                                )
                             },
                     ) {
                         range.ticks.forEach { tick ->
@@ -252,6 +265,7 @@ internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier:
                             anchorY = plotPx * fractionOf(entry.netWorth) - with(density) { 4.dp.toPx() },
                             title = formatMonth(entry.month),
                             lines = listOf(visibility.displayMoney(entry.netWorth, currency)),
+                            onDismiss = { selected = null },
                         )
                     }
                 }
@@ -286,9 +300,10 @@ private fun LegendSwatch(color: androidx.compose.ui.graphics.Color, label: Strin
 
 /** A tooltip above a point of the plot, centred on it but never off either edge of the screen, as the daily chart's is. */
 @Composable
-private fun ChartTooltip(anchorX: Float, anchorY: Float, title: String, lines: List<String>) {
+private fun ChartTooltip(anchorX: Float, anchorY: Float, title: String, lines: List<String>, onDismiss: () -> Unit) {
     val margin = with(LocalDensity.current) { 8.dp.toPx() }
     Popup(
+        onDismissRequest = onDismiss,
         popupPositionProvider = remember(anchorX, anchorY, margin) {
             object : PopupPositionProvider {
                 override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
@@ -300,10 +315,16 @@ private fun ChartTooltip(anchorX: Float, anchorY: Float, title: String, lines: L
             }
         },
     ) {
-        Surface(shape = MaterialTheme.shapes.small, shadowElevation = 3.dp) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 3.dp,
+        ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 Text(title, style = MaterialTheme.typography.labelLarge)
-                lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                lines.forEach {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

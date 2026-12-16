@@ -7,7 +7,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,7 +18,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import dev.gavenda.yuuka.R
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -91,10 +97,12 @@ private fun HueSaturationWheel(hue: Float, saturation: Float, onHueSaturationCha
         onHueSaturationChange(angle, newSaturation)
     }
 
+    val wheelLabel = stringResource(R.string.cd_color_wheel)
     Canvas(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
+            .semantics { contentDescription = wheelLabel }
             .onSizeChanged { sizePx = minOf(it.width, it.height).toFloat() }
             .pointerInput(Unit) { detectTapGestures { offset -> updateFromOffset(offset) } }
             .pointerInput(Unit) {
@@ -135,14 +143,21 @@ private fun BrightnessSlider(hue: Float, saturation: Float, value: Float, onValu
         onValueChange((x / widthPx).coerceIn(0f, 1f))
     }
 
+    val brightnessLabel = stringResource(R.string.cd_brightness)
     val thumbOffset = with(LocalDensity.current) { (value * widthPx).toDp() - 12.dp }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(28.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(brush)
+            .height(48.dp)
+            .semantics {
+                contentDescription = brightnessLabel
+                progressBarRangeInfo = ProgressBarRangeInfo(value, 0f..1f)
+                setProgress { target ->
+                    onValueChange(target.coerceIn(0f, 1f))
+                    true
+                }
+            }
             .onSizeChanged { widthPx = it.width.toFloat() }
             .pointerInput(Unit) { detectTapGestures { offset -> updateFromX(offset.x) } }
             .pointerInput(Unit) {
@@ -151,12 +166,19 @@ private fun BrightnessSlider(hue: Float, saturation: Float, value: Float, onValu
                     updateFromX(change.position.x)
                 }
             },
+        contentAlignment = Alignment.CenterStart,
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .clip(CircleShape)
+                .background(brush),
+        )
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
                 .size(24.dp)
-                .align(Alignment.CenterStart)
                 .clip(CircleShape)
                 .background(Color.hsv(hue, saturation, value))
                 .border(2.dp, Color.White, CircleShape),

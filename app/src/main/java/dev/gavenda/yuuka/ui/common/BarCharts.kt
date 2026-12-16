@@ -33,9 +33,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -129,6 +132,12 @@ fun DailySpendChart(
         scrollState.scrollTo((metrics.left(lastSpent) + metrics.barWidth + metrics.pad - viewportWidth).toInt().coerceAtLeast(0))
     }
 
+    val chartDescription = if (average != null) {
+        stringResource(R.string.chart_daily_spend_description, visibility.displayMoney(average, currency))
+    } else {
+        stringResource(R.string.dashboard_spending_by_day)
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().height(PLOT_HEIGHT + LABEL_HEIGHT)) {
             Box(modifier = Modifier.weight(1f).fillMaxHeight().onSizeChanged { viewportWidth = it.width }) {
@@ -136,7 +145,10 @@ fun DailySpendChart(
                     // The plot's own box, moving with the scroll, so the tooltip is anchored to it and not to the viewport.
                     Box(modifier = Modifier.width(with(LocalDensity.current) { metrics.contentWidth.toDp() }).fillMaxHeight()) {
                         Canvas(
-                            modifier = Modifier.fillMaxSize().pointerInput(days.size, scale.top) {
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .semantics { contentDescription = chartDescription }
+                                .pointerInput(days.size, scale.top) {
                                 detectTapGestures { offset ->
                                     val index = metrics.indexAt(offset.x)
                                     selected = if (selected == index) null else index
@@ -206,6 +218,7 @@ fun DailySpendChart(
                             val margin = with(LocalDensity.current) { 8.dp.toPx() }
 
                             Popup(
+                                onDismissRequest = { selected = null },
                                 popupPositionProvider = remember(anchorX, anchorY, margin) {
                                     object : PopupPositionProvider {
                                         override fun calculatePosition(
@@ -225,7 +238,8 @@ fun DailySpendChart(
                                 },
                             ) {
                                 Surface(
-                                    shape = MaterialTheme.shapes.small,
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     shadowElevation = 3.dp,
                                 ) {
                                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -233,6 +247,7 @@ fun DailySpendChart(
                                         Text(
                                             visibility.displayMoney(selectedEntry.amount, currency),
                                             style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -263,10 +278,10 @@ fun DailySpendChart(
             }
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier.padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             LegendItem(swatch = { Box(Modifier.size(width = 16.dp, height = 2.dp).background(colors.primary)) }, label = stringResource(R.string.chart_average_per_day))
             LegendItem(swatch = { Box(Modifier.size(10.dp).background(colors.tertiary, CircleShape)) }, label = stringResource(R.string.chart_at_or_above_average))
@@ -359,14 +374,23 @@ fun CategoryBarList(
                 harmonisedColor(entry.color, MaterialTheme.colorScheme.primary)
 
             Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(
                         entry.name,
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         "${visibility.displayMoney(entry.actual, currency)} · $share%",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
                 LinearProgressIndicator(

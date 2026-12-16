@@ -1,6 +1,8 @@
 package dev.gavenda.yuuka.ui.investments
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -16,6 +18,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -27,6 +30,7 @@ import dev.gavenda.yuuka.data.model.PricePoint
 import dev.gavenda.yuuka.data.model.Trade
 import dev.gavenda.yuuka.domain.Holding
 import dev.gavenda.yuuka.domain.Position
+import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.formatPrice
 import dev.gavenda.yuuka.domain.securityLabel
 import dev.gavenda.yuuka.domain.percentChange
@@ -62,13 +66,36 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
 
     val holding = remember(state, symbol) { combined(symbol, state.holdings) }
     val trades = state.trades.filter { it.symbol == symbol }
+    val title = securityLabel(symbol, holding?.name ?: state.securitiesBySymbol[symbol]?.name ?: "")
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         modifier = modifier,
-        topBar = { DetailTopBar(title = symbol) },
+        topBar = { DetailTopBar(title = title, actions = { AmountVisibilityAction() }) },
+        floatingActionButton = {
+            if (holding != null) {
+                ScreenFab(
+                    label = stringResource(R.string.investments_new_trade),
+                    icon = R.drawable.add_48px,
+                    onClick = { switchForm { editing = null; trading = true } },
+                )
+            }
+        },
     ) { padding ->
-        if (holding == null) return@Scaffold
+        if (holding == null) {
+            Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (!state.loaded) {
+                    CircularWavyProgressIndicator()
+                } else {
+                    Text(
+                        stringResource(R.string.investments_holding_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            return@Scaffold
+        }
         val dayMove = holding.priceE4 - holding.previousCloseE4
         // The latest close joins the history when the history has not caught up with it yet.
         val closes = remember(prices, holding.priceE4, holding.asOf) {
@@ -79,7 +106,7 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
 
         LazyColumn(
             modifier = Modifier.padding(padding).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(SegmentedGap),
         ) {
             item(key = "header") {
@@ -101,7 +128,7 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                             Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                         }
                     }
-                    Text(formatPrice(holding.priceE4, holding.currency), style = MaterialTheme.typography.headlineMedium)
+                    Text(formatPrice(holding.priceE4, holding.currency), style = MaterialTheme.typography.headlineMediumEmphasized)
                     if (holding.changeBp != null) {
                         Text(
                             stringResource(
@@ -124,7 +151,7 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         val shown = closes.filter { it.day >= from }
                         if (shown.size >= 2) {
-                            PriceChart(securityLabel(symbol, holding.name), shown.map { it.close }, holding.currency)
+                            PriceChart(securityLabel(symbol, holding.name), shown, holding.currency)
                         } else {
                             Text(
                                 stringResource(R.string.investments_prices_gathering),
@@ -140,13 +167,6 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                             label = { stringResource(it.label) },
                         )
                     }
-                }
-            }
-            item(key = "actions") {
-                FilledTonalButton(onClick = { switchForm { editing = null; trading = true } }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    Icon(painterResource(R.drawable.add_48px), contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                    Text(stringResource(R.string.investments_new_trade))
                 }
             }
             item(key = "position") { PositionCard(holding) }
@@ -250,21 +270,69 @@ internal fun FigureRow(label: String, caption: String? = null, value: @Composabl
  * error when lower, and the range's high and low named at the side. Prices are public, so nothing is masked.
  */
 @Composable
-private fun PriceChart(symbol: String, closes: List<Long>, currency: String, modifier: Modifier = Modifier) {
+private fun PriceChart(symbol: String, points: List<PricePoint>, currency: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
+    val closes = remember(points) { points.map { it.close } }
     val up = closes.last() >= closes.first()
     val line = if (up) scheme.primary else scheme.error
     val high = closes.max()
     val low = closes.min()
     val span = (high - low).coerceAtLeast(1).toFloat()
     val description = stringResource(R.string.investments_price_chart, symbol)
+    var selected by remember(points) { mutableStateOf<Int?>(null) }
+    val activePoint = selected?.let { points.getOrNull(it) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(percentChange(closes.last() - closes.first(), closes.first()), style = MaterialTheme.typography.titleMedium, color = line)
-            Text(formatPrice(high, currency), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (activePoint != null) {
+                Text(
+                    "${formatLongDate(activePoint.day)} · ${formatPrice(activePoint.close, currency)}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                    color = line,
+                )
+            } else {
+                Text(
+                    percentChange(closes.last() - closes.first(), closes.first()),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    color = line,
+                )
+            }
+            Text(formatPrice(high, currency), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = scheme.onSurfaceVariant)
         }
-        Canvas(modifier = Modifier.fillMaxWidth().height(160.dp).semantics { contentDescription = description }) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(160.dp)
+                .semantics { contentDescription = description }
+                .pointerInput(points) {
+                    detectTapGestures { offset ->
+                        if (size.width <= 0 || points.size < 2) return@detectTapGestures
+                        val index = ((offset.x / size.width) * (points.size - 1) + 0.5f).toInt().coerceIn(0, points.lastIndex)
+                        selected = if (selected == index) null else index
+                    }
+                }
+                .pointerInput(points) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            if (size.width > 0 && points.size >= 2) {
+                                selected = ((offset.x / size.width) * (points.size - 1) + 0.5f).toInt().coerceIn(0, points.lastIndex)
+                            }
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            if (size.width > 0 && points.size >= 2) {
+                                selected = ((change.position.x / size.width) * (points.size - 1) + 0.5f).toInt().coerceIn(0, points.lastIndex)
+                            }
+                        },
+                        onDragEnd = { selected = null },
+                        onDragCancel = { selected = null },
+                    )
+                },
+        ) {
             val step = if (closes.size > 1) size.width / (closes.size - 1) else 0f
             fun yOf(value: Long) = size.height * (1f - (value - low) / span)
             val path = Path()
@@ -279,8 +347,17 @@ private fun PriceChart(symbol: String, closes: List<Long>, currency: String, mod
             }
             drawPath(fill, Brush.verticalGradient(listOf(line.copy(alpha = 0.24f), line.copy(alpha = 0f))))
             drawPath(path, line, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawCircle(line, 4.dp.toPx(), Offset(size.width, yOf(closes.last())))
+            val markerIndex = selected ?: closes.lastIndex
+            val markerX = markerIndex * step
+            val markerY = yOf(closes[markerIndex])
+            if (selected != null) {
+                drawLine(scheme.onSurfaceVariant.copy(alpha = 0.5f), Offset(markerX, 0f), Offset(markerX, size.height), strokeWidth = 1.dp.toPx())
+            }
+            drawCircle(line, if (selected != null) 5.dp.toPx() else 4.dp.toPx(), Offset(markerX, markerY))
         }
-        Text(formatPrice(low, currency), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, modifier = Modifier.align(Alignment.End))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatLongDate(points.first().day), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            Text(formatPrice(low, currency), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = scheme.onSurfaceVariant)
+        }
     }
 }

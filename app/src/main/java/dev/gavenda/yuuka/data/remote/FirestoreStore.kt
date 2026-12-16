@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.time.Instant
 
@@ -63,6 +65,8 @@ data class CloudSnapshot(
 class FirestoreStore(private val authManager: AuthManager) {
     private val db: FirebaseFirestore by lazy { Firebase.firestore }
     private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Serializes queued Firestore batches so rapid mutations never commit out of order and overwrite newer state.
+    private val writeMutex = Mutex()
 
     private val _pendingWrites = MutableStateFlow(0)
     val pendingWrites: StateFlow<Int> = _pendingWrites.asStateFlow()
@@ -85,9 +89,11 @@ class FirestoreStore(private val authManager: AuthManager) {
         _syncing.value = true
         writeScope.launch {
             try {
-                val batch = db.batch()
-                build(uid, batch)
-                batch.commit().await()
+                writeMutex.withLock {
+                    val batch = db.batch()
+                    build(uid, batch)
+                    batch.commit().await()
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Firestore write failed", e)
                 _rejections.tryEmit(e.message ?: "Could not sync change to Firebase.")
@@ -311,6 +317,10 @@ class FirestoreStore(private val authManager: AuthManager) {
 
     fun putPayee(batch: WriteBatch, uid: String, entity: PayeeEntity) {
         batch.set(userDoc(uid).collection("payees").document(entity.id), payeeMap(entity))
+    }
+
+    fun deletePayee(batch: WriteBatch, uid: String, id: String) {
+        batch.delete(userDoc(uid).collection("payees").document(id))
     }
 
     fun putTrade(batch: WriteBatch, uid: String, entity: TradeEntity) {

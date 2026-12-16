@@ -48,6 +48,9 @@ class AuthManager(private val context: Context) {
     private val _authState = MutableStateFlow<AuthState>(AuthState.Loading)
     val authState: StateFlow<AuthState> = _authState.asStateFlow()
 
+    private val _signingIn = MutableStateFlow(false)
+    val signingIn: StateFlow<Boolean> = _signingIn.asStateFlow()
+
     private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 1)
     val errors: SharedFlow<String> = _errors
 
@@ -70,7 +73,9 @@ class AuthManager(private val context: Context) {
     }
 
     fun login(activity: Activity) {
+        if (_signingIn.value) return
         scope.launch {
+            _signingIn.value = true
             try {
                 val webClientId = activity.getString(R.string.default_web_client_id)
                 val googleIdOption = GetGoogleIdOption.Builder()
@@ -102,6 +107,8 @@ class AuthManager(private val context: Context) {
             } catch (e: Exception) {
                 Log.w(TAG, "Firebase sign-in failed", e)
                 _errors.tryEmit(e.message ?: "Sign-in failed.")
+            } finally {
+                _signingIn.value = false
             }
         }
     }

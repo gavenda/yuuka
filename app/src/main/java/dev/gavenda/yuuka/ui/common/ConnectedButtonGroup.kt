@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -17,6 +18,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 
 /**
  * The Material 3 Expressive connected button group: a full-width row of toggle buttons where
@@ -40,13 +42,13 @@ fun <T> ConnectedButtonGroup(
     iconOnly: Set<T> = emptySet(),
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
     ) {
         options.forEachIndexed { index, option ->
             ToggleButton(
                 checked = option == selected,
-                onCheckedChange = { onSelect(option) },
+                onCheckedChange = { checked -> if (checked && option != selected) onSelect(option) },
                 enabled = enabled,
                 shapes = when (index) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
@@ -63,7 +65,7 @@ fun <T> ConnectedButtonGroup(
                         Icon(painterResource(vector), contentDescription = null, modifier = Modifier.size(ToggleButtonDefaults.IconSize))
                         Spacer(Modifier.size(ToggleButtonDefaults.IconSpacing))
                     }
-                    Text(label(option))
+                    Text(label(option), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

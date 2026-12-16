@@ -6,6 +6,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.gavenda.yuuka.BuildConfig
 import dev.gavenda.yuuka.R
+import dev.gavenda.yuuka.ui.common.MutationLoadingIndicator
 import dev.gavenda.yuuka.ui.common.ScreenPreview
 import dev.gavenda.yuuka.ui.common.catPattern
 import androidx.compose.ui.tooling.preview.Preview
@@ -29,55 +32,76 @@ import kotlin.math.abs
 import kotlin.math.ceil
 
 /** Mirrors `LoginView.vue`. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun AuthScreen(onLogin: () -> Unit, modifier: Modifier = Modifier) {
+fun AuthScreen(onLogin: () -> Unit, signingIn: Boolean = false, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Box(
+    val buttonHeight = ButtonDefaults.MediumContainerHeight
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .halftonePattern(colors.primary.copy(alpha = 0.16f).compositeOver(colors.background))
+            .halftonePattern(colors.primary.copy(alpha = 0.16f).compositeOver(colors.surface))
             // Translucent, so the print still shows where the halftone is solid.
             .catPattern()
             .safeDrawingPadding(),
     ) {
-        // The mark, the name, what it is, and one button, in the middle of the window. The column is capped
-        // so a tablet does not stretch the button from edge to edge, and scrolls for a phone on its side.
+        val viewportHeight = maxHeight
+        // The mark, the name, what it is, and one button, centred on tall viewports and scrolling cleanly
+        // with the version label beneath on landscape or short screens so nothing ever overlaps.
         Column(
             modifier = Modifier
-                .align(Alignment.Center)
-                .verticalScroll(rememberScrollState())
-                .widthIn(max = 360.dp)
-                .padding(horizontal = 24.dp, vertical = 48.dp),
+                .fillMaxWidth()
+                .heightIn(min = viewportHeight)
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            // A mark, as in the rail: the name beneath it is what a screen reader should say.
-            Image(
-                painter = painterResource(R.drawable.yuuka_logo),
-                contentDescription = null,
-                modifier = Modifier.size(112.dp).clip(CircleShape),
-            )
-            Text(
-                stringResource(R.string.brand_name),
-                style = MaterialTheme.typography.headlineLarge,
-                modifier = Modifier.padding(top = 24.dp),
-            )
-            Text(
-                stringResource(R.string.auth_tagline),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 4.dp, bottom = 40.dp),
-            )
-            Button(onClick = onLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-                Text(stringResource(R.string.action_log_in), style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(16.dp))
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 360.dp)
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // A mark, as in the rail: the name beneath it is what a screen reader should say.
+                Image(
+                    painter = painterResource(R.drawable.yuuka_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(112.dp).clip(CircleShape),
+                )
+                Text(
+                    stringResource(R.string.brand_name),
+                    style = MaterialTheme.typography.headlineLargeEmphasized,
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+                Text(
+                    stringResource(R.string.auth_tagline),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 40.dp),
+                )
+                Button(
+                    onClick = onLogin,
+                    enabled = !signingIn,
+                    shapes = ButtonDefaults.shapesFor(buttonHeight),
+                    contentPadding = ButtonDefaults.contentPaddingFor(buttonHeight),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = buttonHeight),
+                ) {
+                    if (signingIn) {
+                        MutationLoadingIndicator()
+                    } else {
+                        Text(stringResource(R.string.action_log_in), style = MaterialTheme.typography.titleMedium)
+                    }
+                }
             }
+            Text(
+                "v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 16.dp),
+            )
         }
-        Text(
-            "v${BuildConfig.VERSION_NAME}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp),
-        )
     }
 }
 

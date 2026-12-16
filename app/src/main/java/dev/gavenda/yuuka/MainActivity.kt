@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
             YuukaTheme(darkTheme = darkTheme) {
                 val authState by authManager.authState.collectAsStateWithLifecycle()
+                val signingIn by authManager.signingIn.collectAsStateWithLifecycle()
                 val authSnackbar = remember { SnackbarHostState() }
                 LaunchedEffect(authManager) {
                     authManager.errors.collect { message -> authSnackbar.showSnackbar(message) }
@@ -78,10 +80,10 @@ class MainActivity : ComponentActivity() {
                             }
 
                             is AuthState.Unauthenticated -> {
-                                AuthScreen(onLogin = { authManager.login(this@MainActivity) })
+                                AuthScreen(onLogin = { authManager.login(this@MainActivity) }, signingIn = signingIn)
                                 SnackbarHost(
                                     hostState = authSnackbar,
-                                    modifier = Modifier.align(Alignment.BottomCenter),
+                                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
                                 )
                             }
 

@@ -204,7 +204,7 @@ class TransactionRepository(
         storeLocal(listOf(row), tagIds)
 
         firestore.commitAsync { uid, batch -> firestore.putTransaction(batch, uid, row, tagIds) }
-        if (existing?.source != "subscription" && existing?.feeTransferId == null) {
+        if (existing?.transferId == null && existing?.feeTransferId == null) {
             payeeRepository.remember(
                 rawPayee = payee,
                 kind = if (amount >= 0) "income" else "expense",
@@ -236,6 +236,15 @@ class TransactionRepository(
         storeLocal(listOf(row), emptyList())
 
         firestore.commitAsync { uid, batch -> firestore.putTransaction(batch, uid, row, emptyList()) }
+        if (payee.isNotBlank()) {
+            payeeRepository.remember(
+                rawPayee = payee,
+                kind = if (difference >= 0) "income" else "expense",
+                accountId = accountId,
+                categoryId = null,
+                notes = notes,
+            )
+        }
         syncRepository.recomputeLocalLedger()
     }
 
@@ -270,9 +279,11 @@ class TransactionRepository(
         }
 
         // Only remember a transfer's payee when the user actually typed one (never the composed `A → B`).
-        if (payee.isNotBlank()) {
+        val derivedName = Provisional.transferName(accountDao.byId(fromAccountId), accountDao.byId(toAccountId))
+        val trimmedPayee = payee.trim()
+        if (trimmedPayee.isNotEmpty() && trimmedPayee != derivedName) {
             payeeRepository.remember(
-                rawPayee = payee,
+                rawPayee = trimmedPayee,
                 kind = "transfer",
                 accountId = fromAccountId,
                 toAccountId = toAccountId,
@@ -334,9 +345,16 @@ class TransactionRepository(
                 existingFee != null -> firestore.deleteTransaction(batch, uid, existingFee.id)
             }
         }
-        if (payee.isNotBlank()) {
+        val derivedName = Provisional.transferName(accountDao.byId(fromAccountId), accountDao.byId(toAccountId))
+        val priorDerivedName = if (existingFrom != null && existingTo != null) {
+            "${existingFrom.accountName ?: "—"} → ${existingTo.accountName ?: "—"}"
+        } else {
+            null
+        }
+        val trimmedPayee = payee.trim()
+        if (trimmedPayee.isNotEmpty() && trimmedPayee != derivedName && trimmedPayee != priorDerivedName) {
             payeeRepository.remember(
-                rawPayee = payee,
+                rawPayee = trimmedPayee,
                 kind = "transfer",
                 accountId = fromAccountId,
                 toAccountId = toAccountId,

@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,12 +48,13 @@ fun ListEnd(modifier: Modifier = Modifier) {
  * The foot of a list that pages itself for as long as there is more of it to load. Reaching it has already asked for the next
  * page, so it only says one is on its way — or, when it could not be had, why, with a way to ask again.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun NextPageFooter(error: String?, onRetry: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     ) {
         if (error != null) {
             Text(
@@ -61,6 +65,7 @@ fun NextPageFooter(error: String?, onRetry: () -> Unit) {
             )
             TextButton(onClick = onRetry) { Text(stringResource(R.string.action_try_again)) }
         } else {
+            CircularWavyProgressIndicator(modifier = Modifier.size(28.dp))
             Text(
                 stringResource(R.string.loading_ellipsis),
                 style = MaterialTheme.typography.bodyMedium,

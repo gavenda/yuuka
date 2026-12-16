@@ -1,12 +1,16 @@
 package dev.gavenda.yuuka.ui.settings
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,9 +25,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.annotation.DrawableRes
-import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -35,6 +41,7 @@ import dev.gavenda.yuuka.data.model.BudgetMode
 import dev.gavenda.yuuka.data.remote.ApiError
 import dev.gavenda.yuuka.domain.ThemeMode
 import dev.gavenda.yuuka.domain.ThemePreference
+import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.isYuukaBirthday
 import dev.gavenda.yuuka.ui.common.ConnectedButtonGroup
 import dev.gavenda.yuuka.ui.common.DetailTopBar
@@ -45,6 +52,7 @@ import dev.gavenda.yuuka.ui.common.SelectionDialog
 import dev.gavenda.yuuka.ui.common.SpeechBubble
 import dev.gavenda.yuuka.ui.common.YuukaMood
 import dev.gavenda.yuuka.ui.common.YuukaPortrait
+import dev.gavenda.yuuka.ui.common.YuukaSwitch
 import dev.gavenda.yuuka.ui.common.GroupedItem
 import dev.gavenda.yuuka.ui.common.SegmentedGap
 import dev.gavenda.yuuka.ui.common.pillTextFieldColors
@@ -135,122 +143,160 @@ internal fun SettingsScreenContent(
     ) { padding ->
         Column(
             modifier = Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Section 1: Currency
-            SettingsGroupHeader(title = "Currency")
-            SettingsGroupContainer {
-                SettingItemRow(position = ItemPosition.Single, onClick = { isCurrencySheetOpen = true }) {
-                    Icon(painterResource(R.drawable.attach_money_48px),
-                        contentDescription = null,
-                    )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Display currency", style = MaterialTheme.typography.titleMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.settings_section_currency))
+                SettingsGroupContainer {
+                    SettingItemRow(position = ItemPosition.Single, onClick = { isCurrencySheetOpen = true }) {
+                        Icon(
+                            painterResource(R.drawable.attach_money_48px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.display_currency), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                currencyDraft,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
                         Text(
-                            currencyDraft,
-                            style = MaterialTheme.typography.bodyMedium,
+                            currencySymbol(currencyDraft),
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            painterResource(R.drawable.keyboard_arrow_right_48px),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        Currency.getInstance(currencyDraft).getSymbol(LocalLocale.current.platformLocale),
-                        style = MaterialTheme.typography.headlineSmall,
+                }
+            }
+
+            // Section 2: Appearance
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.settings_section_appearance))
+                SettingsGroupContainer {
+                    ExpressiveButtonGroupSettingItem(
+                        icon = R.drawable.palette_48px,
+                        title = stringResource(R.string.settings_display_mode_title),
+                        subtitle = stringResource(R.string.settings_display_mode_subtitle),
+                        options = ThemeMode.entries,
+                        selectedOption = themeMode,
+                        onOptionSelected = { themePreference.setThemeMode(it) },
+                        labelProvider = {
+                            stringResource(
+                                when (it) {
+                                    ThemeMode.system -> R.string.theme_system
+                                    ThemeMode.light -> R.string.theme_light
+                                    ThemeMode.dark -> R.string.theme_dark
+                                },
+                            )
+                        },
+                        // Following the system is the icon alone; light and dark say so beside theirs.
+                        optionIcon = {
+                            when (it) {
+                                ThemeMode.system -> R.drawable.brightness_auto_48px
+                                ThemeMode.light -> R.drawable.light_mode_48px
+                                ThemeMode.dark -> R.drawable.dark_mode_48px
+                            }
+                        },
+                        iconOnly = setOf(ThemeMode.system),
+                        position = ItemPosition.Single
                     )
                 }
             }
 
-//
-//            Card(modifier = Modifier.fillMaxWidth()) {
-//                Column(Modifier.padding(12.dp)) {
-//                    Text(stringResource(R.string.preview_label), style = MaterialTheme.typography.labelSmall)
-//                    Text(if (isValid) formatMoney(123_456, normalised) else "—", style = MaterialTheme.typography.titleMedium)
-//                }
-//            }
-
-            // Section 2: Appearance
-            SettingsGroupHeader(title = "Appearance")
-            SettingsGroupContainer {
-                ExpressiveButtonGroupSettingItem(
-                    icon = R.drawable.palette_48px,
-                    title = "Display mode",
-                    subtitle = "Change how the application looks",
-                    options = ThemeMode.entries,
-                    selectedOption = themeMode,
-                    onOptionSelected = { themePreference.setThemeMode(it) },
-                    labelProvider = {
-                        stringResource(
-                            when (it) {
-                                ThemeMode.system -> R.string.theme_system
-                                ThemeMode.light -> R.string.theme_light
-                                ThemeMode.dark -> R.string.theme_dark
-                            },
-                        )
-                    },
-                    // Following the system is the icon alone; light and dark say so beside theirs.
-                    optionIcon = {
-                        when (it) {
-                            ThemeMode.system -> R.drawable.brightness_auto_48px
-                            ThemeMode.light -> R.drawable.light_mode_48px
-                            ThemeMode.dark -> R.drawable.dark_mode_48px
-                        }
-                    },
-                    iconOnly = setOf(ThemeMode.system),
-                    position = ItemPosition.Single
-                )
-            }
-
             // Section 3: Budgeting
-            SettingsGroupHeader(title = "Budgeting")
-            SettingsGroupContainer {
-                ExpressiveButtonGroupSettingItem(
-                    icon = R.drawable.note_alt_48px,
-                    title = "Mode",
-                    subtitle = "Choose whether you budget monthly or not",
-                    options = BudgetMode.entries,
-                    selectedOption = budgetModeDraft,
-                    onOptionSelected = {
-                        budgetModeDraft = it
-                        persist(currencyDraft, it, defaultAccountDraft)
-                    },
-                    labelProvider = { stringResource(if (it == BudgetMode.fixed) R.string.label_fixed else R.string.budget_mode_monthly) },
-                    // A fixed plan holds for every month, ticked off once; a monthly one is set month by month.
-                    optionIcon = {
-                        when (it) {
-                            BudgetMode.fixed -> R.drawable.calendar_check_48px
-                            BudgetMode.monthly -> R.drawable.calendar_month_48px
-                        }
-                    },
-                    position = ItemPosition.Single
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.settings_section_budgeting))
+                SettingsGroupContainer {
+                    ExpressiveButtonGroupSettingItem(
+                        icon = R.drawable.note_alt_48px,
+                        title = stringResource(R.string.settings_budget_mode_title),
+                        subtitle = stringResource(R.string.settings_budget_mode_subtitle),
+                        options = BudgetMode.entries,
+                        selectedOption = budgetModeDraft,
+                        onOptionSelected = {
+                            budgetModeDraft = it
+                            persist(currencyDraft, it, defaultAccountDraft)
+                        },
+                        labelProvider = { stringResource(if (it == BudgetMode.fixed) R.string.label_fixed else R.string.budget_mode_monthly) },
+                        // A fixed plan holds for every month, ticked off once; a monthly one is set month by month.
+                        optionIcon = {
+                            when (it) {
+                                BudgetMode.fixed -> R.drawable.calendar_check_48px
+                                BudgetMode.monthly -> R.drawable.calendar_month_48px
+                            }
+                        },
+                        position = ItemPosition.Single
+                    )
+                }
             }
 
             // Section 4: Accounts. A list to manage rather than a value to pick, so it is a screen of its own.
-            SettingsGroupHeader(title = "Accounts")
-            SettingsGroupContainer {
-                SettingItemRow(position = ItemPosition.Single, onClick = onOpenAccountTypes) {
-                    Icon(painterResource(R.drawable.account_tree_48px), contentDescription = null)
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.account_types_title), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.account_types_summary), style = MaterialTheme.typography.bodyMedium)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.settings_section_accounts))
+                SettingsGroupContainer {
+                    SettingItemRow(position = ItemPosition.Single, onClick = onOpenAccountTypes) {
+                        Icon(
+                            painterResource(R.drawable.account_tree_48px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.account_types_title), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(R.string.account_types_summary),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Icon(
+                            painterResource(R.drawable.keyboard_arrow_right_48px),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
 
             // Section 5: Transactions
-            SettingsGroupHeader(title = "Transactions")
-            SettingsGroupContainer {
-                SettingItemRow(position = ItemPosition.Single, onClick = { isAccountSheetOpen = true }) {
-                    Icon(painterResource(R.drawable.supervisor_account_48px),
-                        contentDescription = null,
-                    )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.default_account), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            state.accounts.firstOrNull { it.id == defaultAccountDraft }?.name
-                                ?: firstActiveAccountLabel,
-                            style = MaterialTheme.typography.bodyMedium,
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupHeader(title = stringResource(R.string.settings_section_transactions))
+                SettingsGroupContainer {
+                    SettingItemRow(position = ItemPosition.Single, onClick = { isAccountSheetOpen = true }) {
+                        Icon(
+                            painterResource(R.drawable.supervisor_account_48px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.default_account), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                state.accounts.firstOrNull { it.id == defaultAccountDraft }?.name
+                                    ?: firstActiveAccountLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Icon(
+                            painterResource(R.drawable.keyboard_arrow_right_48px),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -293,7 +339,7 @@ internal fun SettingsScreenContent(
                 lineLimits = TextFieldLineLimits.SingleLine,
                 shape = CircleShape,
                 colors = pillTextFieldColors(),
-                placeholder = { Text("Search currency name or code...") },
+                placeholder = { Text(stringResource(R.string.settings_search_currency_placeholder)) },
                 leadingIcon = { Icon(painterResource(R.drawable.search_48px), contentDescription = null) },
                 trailingIcon = {
                     if (currencyFieldState.text.isNotEmpty()) {
@@ -320,16 +366,27 @@ internal fun SettingsScreenContent(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().weight(1f, fill = false).selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(SegmentedGap),
             ) {
-                itemsIndexed(filteredCurrencies, key = { _, currency -> currency.currencyCode }) { index, currency ->
-                    ExpressiveCurrencyItemRow(
-                        currency = currency,
-                        isSelected = currency.currencyCode == pickedCurrency,
-                        position = positionInGroup(index, filteredCurrencies.lastIndex),
-                        onClick = { pickedCurrency = currency.currencyCode },
-                    )
+                if (filteredCurrencies.isEmpty()) {
+                    item {
+                        Text(
+                            stringResource(R.string.settings_no_currency_matches, query.trim()),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+                        )
+                    }
+                } else {
+                    itemsIndexed(filteredCurrencies, key = { _, currency -> currency.currencyCode }) { index, currency ->
+                        ExpressiveCurrencyItemRow(
+                            currency = currency,
+                            isSelected = currency.currencyCode == pickedCurrency,
+                            position = positionInGroup(index, filteredCurrencies.lastIndex),
+                            onClick = { pickedCurrency = currency.currencyCode },
+                        )
+                    }
                 }
             }
         }
@@ -337,14 +394,28 @@ internal fun SettingsScreenContent(
 
     if (isAccountSheetOpen) {
         val accounts = state.accounts.sortedBy { it.typeName }
-        SelectionDialog(title = "Select default account", onDismiss = { isAccountSheetOpen = false }) {
+        val totalRows = accounts.size + 1
+        SelectionDialog(title = stringResource(R.string.settings_select_default_account), onDismiss = { isAccountSheetOpen = false }) {
+            item {
+                ExpressiveModalSelectionItem(
+                    icon = R.drawable.supervisor_account_48px,
+                    title = firstActiveAccountLabel,
+                    isSelected = defaultAccountDraft == null,
+                    position = positionInGroup(0, totalRows - 1),
+                    onClick = {
+                        defaultAccountDraft = null
+                        isAccountSheetOpen = false
+                        persist(currencyDraft, budgetModeDraft, null)
+                    },
+                )
+            }
             itemsIndexed(accounts) { index, account ->
                 ExpressiveModalSelectionItem(
                     icon = R.drawable.account_circle_48px,
                     title = account.name,
                     subtitle = account.typeName,
                     isSelected = account.id == defaultAccountDraft,
-                    position = positionInGroup(index, accounts.lastIndex),
+                    position = positionInGroup(index + 1, totalRows - 1),
                     onClick = {
                         defaultAccountDraft = account.id
                         isAccountSheetOpen = false
@@ -363,7 +434,9 @@ fun SettingsGroupHeader(title: String) {
         text = title,
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+        modifier = Modifier
+            .padding(start = 8.dp)
+            .semantics { heading() },
     )
 }
 
@@ -420,12 +493,21 @@ fun ExpressiveSwitchSettingItem(
     onCheckedChange: (Boolean) -> Unit,
     position: ItemPosition
 ) {
-    SettingItemRow(position = position, onClick = { onCheckedChange(!checked) }) {
-        SettingIconAndText(icon, title, subtitle)
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
+    GroupedItem(position = position, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SettingIconAndText(icon, title, subtitle)
+            Spacer(modifier = Modifier.width(16.dp))
+            YuukaSwitch(
+                checked = checked,
+                onCheckedChange = null,
+            )
+        }
     }
 }
 
@@ -434,7 +516,8 @@ private fun RowScope.SettingIconAndText(@DrawableRes icon: Int, title: String, s
     Icon(
         painter = painterResource(icon),
         contentDescription = null,
-        modifier = Modifier.size(24.dp)
+        modifier = Modifier.size(24.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(modifier = Modifier.width(16.dp))
     Column(modifier = Modifier.weight(1f)) {
@@ -442,6 +525,7 @@ private fun RowScope.SettingIconAndText(@DrawableRes icon: Int, title: String, s
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -459,6 +543,7 @@ private fun SettingItemRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveModalSelectionItem(
     @DrawableRes icon: Int,
@@ -466,45 +551,64 @@ fun ExpressiveModalSelectionItem(
     subtitle: String? = null,
     isSelected: Boolean,
     position: ItemPosition,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    multiSelect: Boolean = false,
 ) {
-    // Expressive morphing calculations mapping pill sizes
-    val cornerRounding = if (isSelected) 24.dp else when (position) {
-        ItemPosition.Top, ItemPosition.Bottom -> 20.dp
-        ItemPosition.Middle -> 4.dp
-        ItemPosition.Single -> 24.dp
-    }
-
-    val itemShape = when (position) {
-        ItemPosition.Top -> RoundedCornerShape(
-            topStart = cornerRounding, topEnd = cornerRounding, bottomStart = 4.dp, bottomEnd = 4.dp
-        )
-
-        ItemPosition.Bottom -> RoundedCornerShape(
-            topStart = 4.dp, topEnd = 4.dp, bottomStart = cornerRounding, bottomEnd = cornerRounding
-        )
-
-        ItemPosition.Middle -> RoundedCornerShape(cornerRounding)
-        ItemPosition.Single -> RoundedCornerShape(24.dp)
-    }
+    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+    val topRadius by animateDpAsState(
+        targetValue = when {
+            isSelected -> 20.dp
+            position == ItemPosition.Top || position == ItemPosition.Single -> 16.dp
+            else -> 4.dp
+        },
+        animationSpec = spatial,
+        label = "selectionTopRadius",
+    )
+    val bottomRadius by animateDpAsState(
+        targetValue = when {
+            isSelected -> 20.dp
+            position == ItemPosition.Bottom || position == ItemPosition.Single -> 16.dp
+            else -> 4.dp
+        },
+        animationSpec = spatial,
+        label = "selectionBottomRadius",
+    )
+    val itemShape = RoundedCornerShape(
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomStart = bottomRadius,
+        bottomEnd = bottomRadius,
+    )
 
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-        label = "BgAnim"
+        targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "BgAnim",
     )
-    // The row's ink follows its fill, as the currency row's does. Left to inherit, a row in a dialog took the
-    // dialog's own ink, which is wrong on the primary container and hid the tick in its circle.
-    val contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val supportingColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+
+    val interactionModifier = if (multiSelect) {
+        Modifier.toggleable(value = isSelected, role = Role.Checkbox, onValueChange = { onClick() })
+    } else {
+        Modifier.selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
+    }
 
     Row(
-        modifier = Modifier.fillMaxWidth().clip(itemShape).background(containerColor).clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(itemShape)
+            .background(containerColor)
+            .then(interactionModifier)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
             modifier = Modifier.size(24.dp),
-            tint = contentColor,
+            tint = if (isSelected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -516,73 +620,90 @@ fun ExpressiveModalSelectionItem(
             if (subtitle != null) Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = contentColor,
+                color = supportingColor,
             )
         }
-        if (isSelected) {
+        Spacer(modifier = Modifier.width(12.dp))
+        if (multiSelect) {
+            Checkbox(checked = isSelected, onCheckedChange = null)
+        } else if (isSelected) {
             Box(
-                modifier = Modifier.size(20.dp).background(MaterialTheme.colorScheme.onPrimaryContainer, shape = CircleShape),
-                contentAlignment = Alignment.Center
+                modifier = Modifier.size(20.dp).background(MaterialTheme.colorScheme.onSecondaryContainer, shape = CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(R.drawable.check_48px),
+                Icon(
+                    painterResource(R.drawable.check_48px),
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.primaryContainer,
+                    tint = MaterialTheme.colorScheme.secondaryContainer,
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ExpressiveCurrencyItemRow(
     currency: Currency, isSelected: Boolean, position: ItemPosition, onClick: () -> Unit
 ) {
-    val cornerRounding = if (isSelected) 24.dp else when (position) {
-        ItemPosition.Top, ItemPosition.Bottom -> 20.dp
-        ItemPosition.Middle -> 4.dp
-        ItemPosition.Single -> 24.dp
-    }
-
-    val itemShape = when (position) {
-        ItemPosition.Top -> RoundedCornerShape(
-            topStart = cornerRounding, topEnd = cornerRounding, bottomStart = 4.dp, bottomEnd = 4.dp
-        )
-
-        ItemPosition.Bottom -> RoundedCornerShape(
-            topStart = 4.dp, topEnd = 4.dp, bottomStart = cornerRounding, bottomEnd = cornerRounding
-        )
-
-        ItemPosition.Middle -> RoundedCornerShape(cornerRounding)
-        ItemPosition.Single -> RoundedCornerShape(24.dp)
-    }
+    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
+    val topRadius by animateDpAsState(
+        targetValue = when {
+            isSelected -> 20.dp
+            position == ItemPosition.Top || position == ItemPosition.Single -> 16.dp
+            else -> 4.dp
+        },
+        animationSpec = spatial,
+        label = "currencyTopRadius",
+    )
+    val bottomRadius by animateDpAsState(
+        targetValue = when {
+            isSelected -> 20.dp
+            position == ItemPosition.Bottom || position == ItemPosition.Single -> 16.dp
+            else -> 4.dp
+        },
+        animationSpec = spatial,
+        label = "currencyBottomRadius",
+    )
+    val itemShape = RoundedCornerShape(
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomStart = bottomRadius,
+        bottomEnd = bottomRadius,
+    )
 
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-        label = "BgAnim"
+        targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "BgAnim",
     )
-    // The row's ink follows its fill, and the badge and the tick are that pair the other way round — left to
-    // inherit, all three kept the page's ink and the symbol and the tick vanished into their own circles.
-    val contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-    val badgeContentColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.onSurface
+    val contentColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+    val supportingColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val badgeBgColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+    val badgeContentColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.onSurface
 
     Row(
-        modifier = Modifier.fillMaxWidth().clip(itemShape).background(containerColor).clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(itemShape)
+            .background(containerColor)
+            .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         // High-emphasis circular badge representing currency character
         Box(
-            modifier = Modifier.size(40.dp).background(
-                    // On a primaryContainer row the badge has to be the container's own ink, not `primary`
-                    // — the two sit a shade apart and the badge disappears into the row.
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    shape = CircleShape
-                ), contentAlignment = Alignment.Center
+            modifier = Modifier.size(40.dp).background(color = badgeBgColor, shape = CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
             Text(
                 text = currency.symbol,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (currency.symbol.length <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium,
                 color = badgeContentColor,
+                maxLines = 1,
+                softWrap = false,
             )
         }
 
@@ -597,15 +718,17 @@ fun ExpressiveCurrencyItemRow(
             Text(
                 text = currency.displayName,
                 style = MaterialTheme.typography.bodyMedium,
-                color = contentColor,
+                color = supportingColor,
             )
         }
         if (isSelected) {
+            Spacer(modifier = Modifier.width(12.dp))
             Box(
-                modifier = Modifier.size(20.dp).background(MaterialTheme.colorScheme.onPrimaryContainer, shape = CircleShape),
-                contentAlignment = Alignment.Center
+                modifier = Modifier.size(20.dp).background(MaterialTheme.colorScheme.onSecondaryContainer, shape = CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Icon(painterResource(R.drawable.check_48px),
+                Icon(
+                    painterResource(R.drawable.check_48px),
                     contentDescription = null,
                     modifier = Modifier.size(14.dp),
                     tint = badgeContentColor,
@@ -678,7 +801,7 @@ private fun About(birthday: Boolean) {
                 }
             },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
     }

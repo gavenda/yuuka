@@ -80,7 +80,6 @@ enum class DetailDestination(val route: Route, @StringRes val labelRes: Int, @Dr
 /** Screens that show no amount, so the hide-amounts switch has nothing to mask there. */
 val AMOUNT_FREE_ROUTES: Set<NavKey> = setOf(
     Route.Categories,
-    Route.Tags,
     Route.Settings,
     Route.AccountTypes,
     Route.SaveTheChange,

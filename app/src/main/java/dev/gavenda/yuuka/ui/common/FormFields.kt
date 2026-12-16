@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -112,6 +113,7 @@ fun YuukaTextField(
     /** Shown and focusable, but worked out rather than typed: a figure that follows other fields. */
     readOnly: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     /** Leads the value, such as a currency symbol; Material shows it once the field has focus or a value. */
     prefix: String? = null,
     /** Non-null shows a trailing clear button whenever there is text to clear. */
@@ -144,6 +146,7 @@ fun YuukaTextField(
         supportingText = supportText(error, hint),
         singleLine = singleLine,
         keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
     )
 }
 
@@ -171,7 +174,11 @@ fun <T> DropdownField(
         field?.touch()
     }
 
-    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }, modifier = modifier.fillMaxWidth()) {
+    ExposedDropdownMenuBox(
+        expanded = open,
+        onExpandedChange = { if (enabled) open = it },
+        modifier = modifier.fillMaxWidth(),
+    ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
@@ -186,7 +193,13 @@ fun <T> DropdownField(
         ExposedDropdownMenu(expanded = open, onDismissRequest = { close() }) {
             options.forEach { option ->
                 DropdownMenuItem(
-                    text = { Text(if (option.indent) "    ${option.label}" else option.label) },
+                    text = {
+                        Text(
+                            option.label,
+                            modifier = if (option.indent) Modifier.padding(start = 16.dp) else Modifier,
+                        )
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                     onClick = {
                         onSelect(option.value)
                         close()

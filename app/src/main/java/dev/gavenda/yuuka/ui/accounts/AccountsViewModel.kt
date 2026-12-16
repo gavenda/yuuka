@@ -20,6 +20,7 @@ data class AccountsUiState(
     val netWorth: Long = 0,
     val showArchived: Boolean = false,
     val searchText: String = "",
+    val loaded: Boolean = false,
 ) {
     val archivedCount: Int get() = accounts.count { it.archived }
 
@@ -98,6 +99,7 @@ class AccountsViewModel(
             netWorth = accounts.filter { !it.archived }.sumOf { it.balance },
             showArchived = archived,
             searchText = search,
+            loaded = true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccountsUiState())
 

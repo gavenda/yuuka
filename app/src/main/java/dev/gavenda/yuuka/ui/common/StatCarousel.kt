@@ -65,7 +65,6 @@ fun StatCarousel(stats: List<StatItem>, modifier: Modifier = Modifier, edgeBleed
                 signed = stat.signed,
                 tone = stat.tone ?: tone,
                 watermark = stat.watermark,
-                onClick = {},
             )
         }
     }

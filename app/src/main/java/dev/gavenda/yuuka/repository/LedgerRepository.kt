@@ -28,6 +28,7 @@ class LedgerRepository(
     private val transactionDao: TransactionDao,
     private val transferDao: TransferDao,
     private val budgetDao: BudgetDao,
+    private val payeeDao: PayeeDao,
     private val subscriptionDao: SubscriptionDao,
     private val investmentDao: InvestmentDao,
 ) {
@@ -240,6 +241,18 @@ class LedgerRepository(
         updatedSettings?.let { settingsDao.upsert(it) }
         val updatedRoundUp = roundUpRuleDao.current()?.takeIf { it.destinationAccountId == id }?.copy(destinationAccountId = null, updatedAt = now)
         updatedRoundUp?.let { roundUpRuleDao.upsert(it) }
+        val updatedPayees = payeeDao.all()
+            .filter { it.accountId == id || it.toAccountId == id }
+            .map { payee ->
+                payee.copy(
+                    accountId = if (payee.accountId == id) null else payee.accountId,
+                    accountName = if (payee.accountId == id) null else payee.accountName,
+                    toAccountId = if (payee.toAccountId == id) null else payee.toAccountId,
+                    toAccountName = if (payee.toAccountId == id) null else payee.toAccountName,
+                    updatedAt = now,
+                )
+            }
+        if (updatedPayees.isNotEmpty()) payeeDao.insertAll(updatedPayees)
 
         firestore.commitAsync { uid, batch ->
             firestore.deleteAccount(batch, uid, id)
@@ -249,6 +262,7 @@ class LedgerRepository(
             deletedTrades.forEach { firestore.deleteTrade(batch, uid, it.id) }
             updatedSettings?.let { firestore.putSettings(batch, uid, it) }
             updatedRoundUp?.let { firestore.putRoundUpRule(batch, uid, it) }
+            updatedPayees.forEach { firestore.putPayee(batch, uid, it) }
         }
         syncRepository.recomputeLocalLedger()
     }
@@ -308,6 +322,9 @@ class LedgerRepository(
         val affectedSubs = subscriptionDao.all().filter { it.categoryId in removedIds }
         val deletedBudgets = budgetDao.all().filter { it.categoryId in removedIds }
         val updatedRoundUp = roundUpRuleDao.current()?.takeIf { it.categoryId in removedIds }?.copy(categoryId = null, updatedAt = now)
+        val updatedPayees = payeeDao.all()
+            .filter { it.categoryId in removedIds }
+            .map { it.copy(categoryId = null, categoryName = null, categoryColor = null, updatedAt = now) }
 
         removedIds.forEach { cid ->
             categoryDao.deleteAndUncategorise(cid)
@@ -315,6 +332,7 @@ class LedgerRepository(
             budgetDao.deleteByCategoryId(cid)
         }
         updatedRoundUp?.let { roundUpRuleDao.upsert(it) }
+        if (updatedPayees.isNotEmpty()) payeeDao.insertAll(updatedPayees)
 
         firestore.commitAsync { uid, batch ->
             removedIds.forEach { firestore.deleteCategory(batch, uid, it) }
@@ -328,6 +346,7 @@ class LedgerRepository(
                 firestore.putSubscription(batch, uid, cleared)
             }
             updatedRoundUp?.let { firestore.putRoundUpRule(batch, uid, it) }
+            updatedPayees.forEach { firestore.putPayee(batch, uid, it) }
         }
         syncRepository.recomputeLocalLedger()
     }

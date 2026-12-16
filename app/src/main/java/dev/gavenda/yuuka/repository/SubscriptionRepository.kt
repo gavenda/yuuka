@@ -21,6 +21,7 @@ class SubscriptionRepository(
     private val dao: SubscriptionDao,
     private val accountDao: AccountDao,
     private val categoryDao: CategoryDao,
+    private val payeeRepository: PayeeRepository,
 ) {
     val subscriptions: Flow<List<Subscription>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -42,6 +43,13 @@ class SubscriptionRepository(
         )
         dao.upsert(entity)
         firestore.commitAsync { uid, batch -> firestore.putSubscription(batch, uid, entity) }
+        payeeRepository.remember(
+            rawPayee = payee,
+            kind = if (amount >= 0) "income" else "expense",
+            accountId = accountId,
+            categoryId = categoryId,
+            notes = notes,
+        )
     }
 
     suspend fun update(id: String, accountId: String, categoryId: String?, amount: Long, payee: String, notes: String, startOn: String?) {
@@ -62,6 +70,13 @@ class SubscriptionRepository(
         )
         dao.upsert(updated)
         firestore.commitAsync { uid, batch -> firestore.putSubscription(batch, uid, updated) }
+        payeeRepository.remember(
+            rawPayee = payee,
+            kind = if (amount >= 0) "income" else "expense",
+            accountId = accountId,
+            categoryId = categoryId,
+            notes = notes,
+        )
     }
 
     /** Resuming a paused subscription skips whatever fell due while paused rather than posting a backlog. */

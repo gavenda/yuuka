@@ -46,10 +46,15 @@ fun ActionIconButton(
         IconButtonDefaults.filledIconButtonColors()
     }
 
+    val closeReveal = LocalSwipeRevealClose.current
+
     // Material's narrow small icon button, sized as the library sizes its own: the 48dp touch target first,
     // then the container inside it, so neighbouring actions stand the target's width apart.
     FilledIconButton(
-        onClick = onClick,
+        onClick = {
+            closeReveal?.invoke()
+            onClick()
+        },
         modifier = modifier
             .minimumInteractiveComponentSize()
             .size(IconButtonDefaults.smallContainerSize(IconButtonDefaults.IconButtonWidthOption.Narrow)),

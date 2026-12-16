@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,12 +74,18 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
             )
         },
     ) { padding ->
+        if (!state.loaded) {
+            Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularWavyProgressIndicator()
+            }
+            return@Scaffold
+        }
         LazyColumn(
             modifier = Modifier.padding(padding).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(SegmentedGap),
         ) {
-            if (state.loaded && state.trades.isEmpty()) {
+            if (state.trades.isEmpty()) {
                 item(key = "empty") {
                     EmptyState(
                         stringResource(R.string.investments_empty_title),
@@ -123,28 +130,28 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
             }
             item(key = "gains") {
                 Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GainCard(
                             stringResource(R.string.investments_unrealised),
                             totals.map { Triple(it.currency, it.unrealised, percentChange(it.unrealised, it.costBasis)) },
-                            Modifier.weight(1f),
+                            Modifier.weight(1f).fillMaxHeight(),
                         )
                         GainCard(
                             stringResource(R.string.investments_today),
                             totals.map { Triple(it.currency, it.dayChange, percentChange(it.dayChange, it.marketValue - it.dayChange)) },
-                            Modifier.weight(1f),
+                            Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(modifier = Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         GainCard(
                             stringResource(R.string.investments_realised),
                             state.realisedThisYear.map { (currency, amount) -> Triple(currency, amount, null) },
-                            Modifier.weight(1f),
+                            Modifier.weight(1f).fillMaxHeight(),
                         )
                         GainCard(
                             stringResource(R.string.investments_dividends),
                             state.dividendsThisYear.map { (currency, amount) -> Triple(currency, amount, null) },
-                            Modifier.weight(1f),
+                            Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
                 }
@@ -333,7 +340,12 @@ private fun HoldingRow(holding: Holding, provider: String?, position: ItemPositi
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(if (holding.fund) provider.orEmpty() else holding.name, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                Text(
+                    if (holding.fund) provider.orEmpty() else holding.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     quantityLine(holding.symbol, TradeKinds.BUY, holding.units, holding.priceE4, holding.currency),
                     style = MaterialTheme.typography.bodySmall,
@@ -428,13 +440,20 @@ internal fun TradeRow(
     } else {
         time
     }
+    val deleteLabel = stringResource(R.string.cd_delete_item, "${securityLabel(trade.symbol, trade.name)} ${tradeKindLabel(trade.kind, trade.symbol)}")
     SwipeToRevealActions(
         modifier = Modifier.fillMaxWidth(),
+        accessibilityActions = listOf(CustomAccessibilityAction(deleteLabel) { onDelete(); true }),
         actions = {
-            ActionIconButton(ActionIcon.DELETE, stringResource(R.string.cd_delete_item, "${securityLabel(trade.symbol, trade.name)} ${tradeKindLabel(trade.kind, trade.symbol)}"), onDelete, danger = true)
+            ActionIconButton(ActionIcon.DELETE, deleteLabel, onDelete, danger = true)
         },
     ) {
         GroupedItem(position = position, modifier = Modifier.fillMaxWidth(), onClick = onClick, selected = selected) {
+            val secondaryColor = if (selected) {
+                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -447,8 +466,8 @@ internal fun TradeRow(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(trade.accountName.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                    whenMade?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    Text(trade.accountName.orEmpty(), style = MaterialTheme.typography.bodySmall, color = secondaryColor)
+                    whenMade?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondaryColor) }
                 }
                 // The cash at the end with how many at what under it, where a transaction keeps its running balance.
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -456,11 +475,19 @@ internal fun TradeRow(
                     MoneyText(
                         trade.amount,
                         currency = currency,
-                        tone = if (trade.kind == TradeKinds.DIVIDEND) MoneyTone.SIGNED else MoneyTone.TRANSFER,
+                        tone = when {
+                            selected -> MoneyTone.NEUTRAL
+                            trade.kind == TradeKinds.DIVIDEND -> MoneyTone.SIGNED
+                            else -> MoneyTone.TRANSFER
+                        },
                         explicit = true,
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    Text(quantityLine(trade.symbol, trade.kind, trade.units, trade.price, currency), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        quantityLine(trade.symbol, trade.kind, trade.units, trade.price, currency),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = secondaryColor,
+                    )
                 }
             }
         }
@@ -479,6 +506,7 @@ internal fun DeleteTradeDialog(trade: Trade, viewModel: InvestmentsViewModel, on
     if (!viewModel.canDelete(trade.id)) {
         AlertDialog(
             onDismissRequest = onDone,
+            icon = { Icon(androidx.compose.ui.res.painterResource(R.drawable.block_48px), contentDescription = null) },
             title = { Text(stringResource(R.string.investments_delete_trade_blocked_title)) },
             text = {
                 Text(
@@ -488,7 +516,7 @@ internal fun DeleteTradeDialog(trade: Trade, viewModel: InvestmentsViewModel, on
                     ),
                 )
             },
-            confirmButton = { TextButton(onClick = onDone) { Text(stringResource(R.string.action_no_go_back)) } },
+            confirmButton = { TextButton(onClick = onDone) { Text(stringResource(R.string.action_ok)) } },
         )
         return
     }

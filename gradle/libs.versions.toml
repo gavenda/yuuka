@@ -14,7 +14,7 @@ composeBom = "2026.09.00"
 # Pinned above the BOM's 1.4.0 for the Material 3 Expressive APIs (still
 # @ExperimentalMaterial3ExpressiveApi). Free to move on its own: MaterialKolor is only its core,
 # which has no Material 3 dependency.
-material3 = "1.5.0-rc01"
+material3 = "1.5.0"
 # Material 3 Adaptive: the window's size class, and the list-detail scene Navigation 3 shows Settings
 # and Account types side by side in once the window is Expanded.
 materialAdaptive = "1.4.0-alpha03"

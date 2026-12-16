@@ -5,6 +5,7 @@ import dev.gavenda.yuuka.data.local.YuukaDatabase
 import dev.gavenda.yuuka.data.local.dao.*
 import dev.gavenda.yuuka.data.remote.FirestoreStore
 import dev.gavenda.yuuka.domain.LedgerEngine
+import dev.gavenda.yuuka.domain.mergePayeeHistory
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -48,6 +49,9 @@ class SyncRepository(
      */
     suspend fun fullSync() = syncMutex.withLock {
         val cloud = firestore.pullAll()
+        // Merge with local payee history so unsynced/in-flight remembered payees are never wiped
+        // by a concurrent pull and any cross-device duplicates collapse into a single canonical row.
+        val mergedPayees = mergePayeeHistory(cloud.payees, payeeDao.all())
         val derived = LedgerEngine.recompute(
             accountTypes = cloud.accountTypes,
             accounts = cloud.accounts,
@@ -55,7 +59,7 @@ class SyncRepository(
             tags = cloud.tags,
             transactions = cloud.transactions,
             tagLinks = cloud.tagLinks,
-            payees = cloud.payees,
+            payees = mergedPayees.payees,
             subscriptions = cloud.subscriptions,
             trades = cloud.trades,
             securities = cloud.securities,
@@ -80,6 +84,12 @@ class SyncRepository(
             if (cloud.prices.isNotEmpty()) investmentDao.insertPrices(cloud.prices)
             if (cloud.gaps.isNotEmpty()) investmentDao.insertGaps(cloud.gaps)
             summaryDao.clear()
+        }
+        if (mergedPayees.toUpsert.isNotEmpty() || mergedPayees.toDeleteIds.isNotEmpty()) {
+            firestore.commitAsync { uid, batch ->
+                mergedPayees.toUpsert.forEach { firestore.putPayee(batch, uid, it) }
+                mergedPayees.toDeleteIds.forEach { firestore.deletePayee(batch, uid, it) }
+            }
         }
         _synced.tryEmit(Unit)
     }

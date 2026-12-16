@@ -9,7 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
@@ -69,7 +71,7 @@ internal fun TagsScreenContent(
         // The shell's own Scaffold already keeps the page clear of the system bars and the bottom bar.
         contentWindowInsets = WindowInsets(0),
         modifier = modifier,
-        topBar = { ScreenTopBar(stringResource(R.string.destination_tags), actions = {}) },
+        topBar = { ScreenTopBar(stringResource(R.string.destination_tags)) },
         
         floatingActionButton = {
             ScreenFab(
@@ -80,7 +82,7 @@ internal fun TagsScreenContent(
         },
     ) { padding ->
         LazyColumn(
-            modifier = Modifier.padding(padding).fillMaxWidth(),
+            modifier = Modifier.padding(padding).imePadding().fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
             // Rows of the block sit a hair apart, the way a settings group is drawn.
             verticalArrangement = Arrangement.spacedBy(SegmentedGap),
@@ -94,6 +96,16 @@ internal fun TagsScreenContent(
                             value = state.search,
                             onValueChange = onSearchChange,
                             label = { Text(stringResource(R.string.search_tags)) },
+                            leadingIcon = { Icon(painterResource(R.drawable.search_48px), contentDescription = null) },
+                            trailingIcon = if (state.search.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { onSearchChange("") }) {
+                                        Icon(painterResource(R.drawable.close_48px), contentDescription = stringResource(R.string.cd_clear))
+                                    }
+                                }
+                            } else {
+                                null
+                            },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                         )
@@ -105,6 +117,7 @@ internal fun TagsScreenContent(
                         Text(
                             stringResource(R.string.no_tag_matches, state.search.trim()),
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 } else {
@@ -154,10 +167,12 @@ internal fun TagsScreenContent(
 /** One row per tag — its colour leading, what its transactions come to at the end — drawn as one of a connected block. */
 @Composable
 private fun TagRow(tag: Tag, currency: String, position: ItemPosition, deleting: Boolean, selected: Boolean, onEdit: () -> Unit, onDelete: () -> Unit) {
+    val deleteLabel = stringResource(R.string.cd_delete_item, tag.name)
     SwipeToRevealActions(
         modifier = Modifier.fillMaxWidth(),
+        accessibilityActions = listOf(CustomAccessibilityAction(deleteLabel) { onDelete(); true }),
         actions = {
-            ActionIconButton(ActionIcon.DELETE, stringResource(R.string.cd_delete_item, tag.name), onDelete, danger = true, loading = deleting)
+            ActionIconButton(ActionIcon.DELETE, deleteLabel, onDelete, danger = true, loading = deleting)
         },
     ) {
         ListItem(
@@ -166,9 +181,9 @@ private fun TagRow(tag: Tag, currency: String, position: ItemPosition, deleting:
             shapes = groupedListItemShapes(position, selected),
             colors = groupedListItemColors(selected),
             leadingContent = { Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(harmonisedColor(tag.color, MaterialTheme.colorScheme.onSurfaceVariant))) },
-            content = { Text(tag.name, style = MaterialTheme.typography.bodyMedium) },
+            content = { Text(tag.name, style = MaterialTheme.typography.bodyLarge) },
             trailingContent = {
-                MoneyText(tag.total, currency = currency, style = MaterialTheme.typography.bodySmall)
+                MoneyText(tag.total, currency = currency, style = MaterialTheme.typography.bodyMedium)
             },
         )
     }

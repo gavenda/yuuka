@@ -1,6 +1,7 @@
 package dev.gavenda.yuuka.ui.transactions
 
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import dev.gavenda.yuuka.ui.common.YuukaSays
@@ -27,6 +28,7 @@ import dev.gavenda.yuuka.data.model.Transaction
 import dev.gavenda.yuuka.data.remote.dto.ExchangeRate
 import dev.gavenda.yuuka.repository.TransferFee
 import dev.gavenda.yuuka.domain.*
+import dev.gavenda.yuuka.ui.common.CategoryPickerField
 import dev.gavenda.yuuka.ui.common.ConnectedButtonGroup
 import dev.gavenda.yuuka.ui.common.DropdownField
 import dev.gavenda.yuuka.ui.common.FieldError
@@ -36,13 +38,13 @@ import dev.gavenda.yuuka.ui.common.PayeeField
 import dev.gavenda.yuuka.ui.common.PickerField
 import dev.gavenda.yuuka.ui.common.SelectOption
 import dev.gavenda.yuuka.ui.common.YuukaTextField
-import dev.gavenda.yuuka.ui.common.categoryOptions
 import dev.gavenda.yuuka.ui.common.rememberFormValidation
 import dev.gavenda.yuuka.ui.common.YuukaDatePickerDialog
 import dev.gavenda.yuuka.ui.common.YuukaTimePickerDialog
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 private enum class FormMode(@androidx.annotation.StringRes val labelRes: Int) {
     EXPENSE(R.string.category_kind_expense),
@@ -91,6 +93,10 @@ private fun seedFrom(transaction: Transaction?, transferInflow: Transaction?, de
     val inflow = transferInflow.takeIf { isTransfer }
     // What the transfer moved at is the person's own, so it is shown as it was rather than looked up again.
     val rate = inflow?.let { rateBetween(kotlin.math.abs(transaction.amount), it.amount) }
+    // An unnamed transfer stores the composed "From → To" name on the row; leave the form field blank so editing
+    // doesn't freeze a stale derived name or pollute payee history.
+    val derivedTransferName = if (isTransfer) "${transaction.accountName ?: "—"} → ${inflow?.accountName ?: "—"}" else null
+    val seededPayee = if (derivedTransferName != null && transaction.payee == derivedTransferName) "" else transaction.payee
 
     return FormFields(
         mode = when {
@@ -106,15 +112,11 @@ private fun seedFrom(transaction: Transaction?, transferInflow: Transaction?, de
         amount = toDecimalString(kotlin.math.abs(transaction.amount)),
         date = date,
         time = time,
-        payee = transaction.payee,
+        payee = seededPayee,
         notes = transaction.notes,
         tagIds = transaction.tags.map { it.id },
     )
 }
-
-/** The name of the category [id] among [groups], parents and children alike, or [fallback] when it is none of them. */
-private fun labelOf(groups: List<CategoryGroup>, id: String, fallback: String): String =
-    groups.flatMap { listOf(it.parent) + it.children }.firstOrNull { it.id == id }?.name ?: fallback
 
 @Composable
 private fun tagColor(hex: String): Color =
@@ -313,8 +315,8 @@ fun TransactionForm(
                 // Each leg is in its own account's currency; between two of one currency what arrived is what left.
                 toAmount = if (crossCurrency) toAmountMinor ?: minor else minor,
                 occurredOn = occurredOn,
-                payee = fields.payee,
-                notes = fields.notes,
+                payee = fields.payee.trim(),
+                notes = fields.notes.trim(),
                 tagIds = tagIds,
                 // A fee left blank is none, which on an edit takes off the one it had.
                 fee = feeMinor?.takeIf { fields.fee.isNotBlank() && it > 0 }?.let { TransferFee(it, fields.feeCategoryId.ifBlank { null }) },
@@ -325,8 +327,8 @@ fun TransactionForm(
                 categoryId = fields.categoryId.ifBlank { null },
                 amount = if (fields.mode == FormMode.EXPENSE) -minor else minor,
                 occurredOn = occurredOn,
-                payee = fields.payee,
-                notes = fields.notes,
+                payee = fields.payee.trim(),
+                notes = fields.notes.trim(),
                 tagIds = tagIds,
             )
         }
@@ -359,14 +361,25 @@ fun TransactionForm(
             field = payeeField,
             onSelect = { entry ->
                 // The shape it was last filed under comes back too, unless an existing row is being edited (its mode is fixed).
-                // A category from the other mode's set is dropped rather than carried over, as switching the mode by hand does.
+                // Validate remembered IDs against active accounts and the resolved mode's active categories so deleted,
+                // archived, or wrong-kind references are never silently applied.
                 val mode = if (isEditing) fields.mode else FormMode.valueOf(entry.kind.name.uppercase())
+                val usableCategories = groupForPicker(
+                    when (mode) {
+                        FormMode.EXPENSE -> expenseCategories(categories)
+                        FormMode.INCOME -> incomeCategories(categories)
+                        FormMode.TRANSFER -> transferCategories(categories)
+                    },
+                ).flatMap { listOf(it.parent) + it.children }
+                val rememberedAccount = entry.accountId?.takeIf { id -> accounts.any { it.id == id } }
+                val rememberedToAccount = entry.toAccountId?.takeIf { id -> accounts.any { it.id == id } }
+                val rememberedCategory = entry.categoryId?.takeIf { id -> usableCategories.any { it.id == id } }
                 fields = fields.copy(
                     mode = mode,
                     payee = entry.payee,
-                    accountId = entry.accountId ?: fields.accountId,
-                    toAccountId = if (mode == FormMode.TRANSFER) entry.toAccountId ?: fields.toAccountId else fields.toAccountId,
-                    categoryId = entry.categoryId ?: if (mode == fields.mode) fields.categoryId else "",
+                    accountId = rememberedAccount ?: fields.accountId,
+                    toAccountId = if (mode == FormMode.TRANSFER) rememberedToAccount ?: fields.toAccountId else fields.toAccountId,
+                    categoryId = rememberedCategory ?: if (mode == fields.mode) fields.categoryId else "",
                     notes = fields.notes.ifBlank { entry.notes },
                 )
             },
@@ -382,7 +395,7 @@ fun TransactionForm(
             readOnly = crossCurrency,
             hint = if (crossCurrency) stringResource(R.string.amount_converted) else null,
             field = amountField,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
             // The currency of the account it lands on; empty rather than null keeps the prefix slot steady.
             prefix = accounts.firstOrNull { it.id == fields.accountId }?.let { currencySymbol(it.currency) } ?: "",
         )
@@ -397,13 +410,25 @@ fun TransactionForm(
         )
 
         if (fields.mode == FormMode.TRANSFER) {
-            DropdownField(
-                label = stringResource(R.string.label_to_account),
-                value = accounts.firstOrNull { it.id == fields.toAccountId }?.name ?: "",
-                options = accountOptions,
-                onSelect = { fields = fields.copy(toAccountId = it) },
-                field = toAccountField,
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                DropdownField(
+                    label = stringResource(R.string.label_to_account),
+                    value = accounts.firstOrNull { it.id == fields.toAccountId }?.name ?: "",
+                    options = accountOptions,
+                    onSelect = { fields = fields.copy(toAccountId = it) },
+                    field = toAccountField,
+                )
+                if (fields.accountId.isNotBlank() || fields.toAccountId.isNotBlank()) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        TextButton(
+                            onClick = { fields = fields.copy(accountId = fields.toAccountId, toAccountId = fields.accountId) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Text(stringResource(R.string.action_swap_accounts))
+                        }
+                    }
+                }
+            }
         }
 
         // Between two currencies, what arrived and the rate are typed, as Wise lists them, and the amount above follows.
@@ -453,42 +478,45 @@ fun TransactionForm(
             )
             if (fields.fee.isNotBlank()) {
                 val feeGroups = remember(categories) { groupForPicker(expenseCategories(categories)) }
-                val noCategory = stringResource(R.string.category_uncategorized)
-                DropdownField(
+                CategoryPickerField(
                     label = stringResource(R.string.label_fee_category),
-                    value = labelOf(feeGroups, fields.feeCategoryId, noCategory),
-                    options = categoryOptions(feeGroups, noCategory).map { SelectOption(it.value ?: "", it.label, it.indent) },
+                    selectedId = fields.feeCategoryId,
+                    groups = feeGroups,
+                    allCategories = categories,
                     onSelect = { fields = fields.copy(feeCategoryId = it) },
                 )
             }
         }
 
-        val uncategorizedLabel = stringResource(R.string.category_uncategorized)
-        val selectedCategoryLabel = labelOf(categoryGroups, fields.categoryId, uncategorizedLabel)
-        DropdownField(
+        val frequentCategories = remember(payees, categoryGroups) { frequentCategoryIds(payees, categoryGroups) }
+        CategoryPickerField(
             label = if (fields.mode == FormMode.TRANSFER) stringResource(R.string.label_cashflow_category) else stringResource(R.string.label_category),
-            value = selectedCategoryLabel,
-            options = categoryOptions(categoryGroups, uncategorizedLabel).map { SelectOption(it.value ?: "", it.label, it.indent) },
+            selectedId = fields.categoryId,
+            groups = categoryGroups,
+            allCategories = categories,
+            frequentIds = frequentCategories,
             onSelect = { fields = fields.copy(categoryId = it) },
         )
 
         val optionalPlaceholder = stringResource(R.string.placeholder_optional)
 
+        val timeFormatter = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PickerField(
-                value = fields.date.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                value = formatLongDate(fields.date.format(DateTimeFormatter.ISO_LOCAL_DATE)),
                 label = stringResource(R.string.label_date),
                 onClick = { pickingDate = true },
                 modifier = Modifier.weight(1f),
             )
             PickerField(
-                value = if (isAutomated) stringResource(R.string.automated_time_value) else fields.time?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "",
+                value = if (isAutomated) stringResource(R.string.automated_time_value) else fields.time?.format(timeFormatter) ?: "",
                 label = stringResource(R.string.label_time),
                 placeholder = optionalPlaceholder,
                 onClick = { pickingTime = true },
+                onClear = if (!isAutomated) ({ fields = fields.copy(time = null) }) else null,
                 enabled = !isAutomated,
                 modifier = Modifier.weight(1f),
-                supportingText = if (isAutomated) stringResource(R.string.automated_transaction_hint) else ""
+                supportingText = if (isAutomated) stringResource(R.string.automated_transaction_hint) else null,
             )
         }
 

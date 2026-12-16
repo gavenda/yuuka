@@ -1,5 +1,6 @@
 package dev.gavenda.yuuka.ui
 
+import androidx.activity.compose.BackHandler
 import dev.gavenda.yuuka.ui.common.catPattern
 import dev.gavenda.yuuka.ui.investments.ActivityScreen
 import dev.gavenda.yuuka.ui.investments.HoldingScreen
@@ -19,7 +20,9 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
@@ -125,8 +128,8 @@ import androidx.compose.runtime.LaunchedEffect
 )
 @Composable
 fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
-    // A history per top-level destination, each kept as it was left while another is on show. Back
-    // walks the current one down to its root and then returns to Dashboard, the way out of the app.
+    // A history per top-level destination plus visited top-level order, so Back walks the active
+    // stack down to its root and then returns to the previously visited screen before Transactions.
     val navigationState = rememberNavigationState(startRoute = Route.Transactions, topLevelRoutes = TOP_LEVEL_ROUTES)
     val navigator = remember(navigationState) { Navigator(navigationState) }
     val currentRoute: NavKey? = navigationState.currentRoute
@@ -150,11 +153,20 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
     val claims = (authState as? AuthState.Authenticated)?.claims
 
     val currentDestination = YuukaDestination.entries.firstOrNull { it.route == currentRoute }
+    // Top-level destinations reached via the hamburger drawer (including Save the Change) keep the bottom bar
+    // and drawer swipe gesture on phones; back-button detail screens (Settings, Account Types, Holding, Activity) hide both.
+    val isTopLevelDrawerScreen = currentDestination != null || currentRoute == Route.SaveTheChange
     val brandName = stringResource(R.string.brand_name)
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val dialogHost = remember { FullScreenDialogHostState() }
+    val navigate: (Route) -> Unit = remember(dialogHost, navigator) {
+        { route -> dialogHost.whenDiscardable { navigator.navigate(route) } }
+    }
+    val goBack: () -> Unit = remember(dialogHost, navigator) {
+        { dialogHost.whenDiscardable { navigator.goBack() } }
+    }
     // Signing out discards the queue, so it asks first rather than taking unsent work with it on a slip.
     var confirmingSignOut by remember { mutableStateOf(false) }
 
@@ -196,7 +208,14 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
     }
 
     val entryProvider = entryProvider<NavKey> {
-        entry<Route.Dashboard> { DashboardScreen(onOpenInvestments = { navigator.navigate(Route.Investments) }) }
+        entry<Route.Dashboard> {
+            DashboardScreen(
+                onOpenInvestments = { navigate(Route.Investments) },
+                onOpenAccounts = { navigate(Route.Accounts) },
+                onOpenBudget = { navigate(Route.Budget) },
+                onOpenSubscriptions = { navigate(Route.Subscriptions) },
+            )
+        }
         entry<Route.Transactions>(metadata = tabOrder(Route.Transactions)) { TransactionsScreen() }
         entry<Route.Budget> { BudgetScreen() }
         entry<Route.Accounts>(metadata = tabOrder(Route.Accounts)) { AccountsScreen() }
@@ -204,21 +223,21 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
         entry<Route.Tags> { TagsScreen() }
         entry<Route.Subscriptions> { SubscriptionsScreen() }
         // Investments and the holding or the activity it opens are a list and its detail, as Settings and
-        // Account types are.
-        entry<Route.Investments>(metadata = ListDetailSceneStrategy.listPane() + tabOrder(Route.Investments)) {
+        // Account types are. Each pair takes its own sceneKey so visited top-level stacks never mix panes.
+        entry<Route.Investments>(metadata = ListDetailSceneStrategy.listPane(sceneKey = Route.Investments) + tabOrder(Route.Investments)) {
             InvestmentsScreen(
-                onOpenHolding = { navigator.navigate(Route.Holding(it)) },
-                onOpenActivity = { navigator.navigate(Route.InvestmentActivity) },
+                onOpenHolding = { navigate(Route.Holding(it)) },
+                onOpenActivity = { navigate(Route.InvestmentActivity) },
             )
         }
-        entry<Route.Holding>(metadata = ListDetailSceneStrategy.detailPane()) { HoldingScreen(it.symbol) }
-        entry<Route.InvestmentActivity>(metadata = ListDetailSceneStrategy.detailPane()) { ActivityScreen() }
+        entry<Route.Holding>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = Route.Investments)) { HoldingScreen(it.symbol) }
+        entry<Route.InvestmentActivity>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = Route.Investments)) { ActivityScreen() }
         // Settings and the Account types it opens are a list and its detail: side by side where the page
         // has room for both (see TWO_PANE_MIN_WIDTH), one over the other where it has not.
-        entry<Route.Settings>(metadata = ListDetailSceneStrategy.listPane()) {
-            SettingsScreen(onOpenAccountTypes = { navigator.navigate(Route.AccountTypes) })
+        entry<Route.Settings>(metadata = ListDetailSceneStrategy.listPane(sceneKey = Route.Settings)) {
+            SettingsScreen(onOpenAccountTypes = { navigate(Route.AccountTypes) })
         }
-        entry<Route.AccountTypes>(metadata = ListDetailSceneStrategy.detailPane()) { AccountTypesScreen() }
+        entry<Route.AccountTypes>(metadata = ListDetailSceneStrategy.detailPane(sceneKey = Route.Settings)) { AccountTypesScreen() }
         entry<Route.SaveTheChange> { SaveTheChangeScreen() }
     }
 
@@ -247,15 +266,21 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
             // the screen's app bar whenever the two overlap.
             indicator = {
                 // The cat print as the indicator: it slides down and fades in as the pull grows, then
-                // turns while the sync runs.
-                val turn by rememberInfiniteTransition(label = "refresh").animateFloat(
-                    initialValue = 0f,
-                    targetValue = 360f,
-                    animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
-                    label = "turn",
-                )
+                // turns while the sync runs. The infinite animation only runs while syncing so idle
+                // frames are not scheduled continuously.
                 val fraction = pullToRefreshState.distanceFraction
                 if (fraction > 0f || isSyncing) {
+                    val rotation = if (isSyncing) {
+                        val turn by rememberInfiniteTransition(label = "refresh").animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+                            label = "turn",
+                        )
+                        turn
+                    } else {
+                        fraction * 180f
+                    }
                     Surface(
                         modifier = Modifier
                             .align(Alignment.TopCenter)
@@ -275,7 +300,7 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                             modifier = Modifier
                                 .padding(10.dp)
                                 .size(28.dp)
-                                .graphicsLayer { rotationZ = if (isSyncing) turn else fraction * 180f },
+                                .graphicsLayer { rotationZ = rotation },
                         )
                     }
                 }
@@ -293,14 +318,15 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                     ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
                 },
                 bottomBar = {
-                    if (!useRail && currentDestination != null) {
-                        NavigationBar {
+                    if (!useRail && isTopLevelDrawerScreen) {
+                        ShortNavigationBar {
                             RAIL_DESTINATIONS.forEach { destination ->
-                                NavigationBarItem(
+                                val selected = destination.isCurrent(currentRoute)
+                                ShortNavigationBarItem(
                                     label = { Text(stringResource(destination.labelRes)) },
-                                    icon = { Icon(painterResource(if (destination == currentDestination) destination.iconSelected else destination.icon), contentDescription = null) },
-                                    selected = destination == currentDestination,
-                                    onClick = { navigator.navigate(destination.route) },
+                                    icon = { Icon(painterResource(if (selected) destination.iconSelected else destination.icon), contentDescription = null) },
+                                    selected = selected,
+                                    onClick = { navigate(destination.route) },
                                 )
                             }
                         }
@@ -348,14 +374,15 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                                 ),
                                 paneExpansionState = paneExpansionState,
                             )
+                            val slideSpec = MaterialTheme.motionScheme.defaultEffectsSpec<IntOffset>()
                             NavDisplay(
                                 entries = navigationState.toEntries(entryProvider),
                                 onBack = navigator::goBack,
                                 sceneStrategies = listOf(listDetailStrategy),
-                                transitionSpec = { tabSlide(fallback = 1) },
-                                popTransitionSpec = { tabSlide(fallback = -1) },
-                                // The predictive back preview follows the same swipe as a completed pop.
-                                predictivePopTransitionSpec = { tabSlide(fallback = -1) },
+                                transitionSpec = { tabSlide(fallback = 1, spec = slideSpec) },
+                                popTransitionSpec = { slideBack(spec = slideSpec) },
+                                // The predictive back preview always slides backwards with the user's swipe.
+                                predictivePopTransitionSpec = { slideBack(spec = slideSpec) },
                             )
                         }
                         FullScreenDialogPane(
@@ -381,14 +408,14 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
 
     // What every screen's own app bar shares. Remembered rather than rebuilt, so a screen's bar
     // recomposes when one of these actually moves and not on every pass through the shell.
-    val appBarShell = remember(useRail, hidden, unsentChanges, isSending) {
+    val appBarShell = remember(useRail, hidden, unsentChanges, isSending, goBack) {
         AppBarShell(
             useRail = useRail,
             amountsHidden = hidden,
             unsentChanges = unsentChanges,
             sending = isSending,
             onOpenNavigation = { scope.launch { drawerState.open() } },
-            onBack = navigator::goBack,
+            onBack = goBack,
             onToggleAmounts = amountVisibility::toggle,
         )
     }
@@ -413,7 +440,7 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                     fabSlot = fabSlot,
                     monthSlot = monthSlot,
                     onExpandedChange = setRailExpanded,
-                    onNavigate = navigator::navigate,
+                    onNavigate = navigate,
                     onToggleAmounts = amountVisibility::toggle,
                     onSignOut = { confirmingSignOut = true },
                 )
@@ -431,7 +458,7 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
             ModalNavigationDrawer(
                 modifier = modifier,
                 drawerState = drawerState,
-                gesturesEnabled = currentDestination != null,
+                gesturesEnabled = isTopLevelDrawerScreen,
                 drawerContent = {
                     ModalDrawerSheet {
                         // A strip of the rail's print at the top, reaching up behind the status bar and
@@ -449,8 +476,7 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                         // lines up with the destinations below it.
                         Card(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
-                            onClick = {},
-                            shape = ShapeXl,
+                            shape = MaterialTheme.shapes.extraLarge,
                         ) {
                             AccountSummary(
                                 claims = claims,
@@ -470,6 +496,7 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                                 Text(
                                     stringResource(group.labelRes),
                                     style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
                                 )
                                 group.items.forEach { item ->
@@ -479,34 +506,44 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
                                         icon = { Icon(painterResource(if (selected) item.iconSelected else item.icon), contentDescription = null) },
                                         selected = selected,
                                         onClick = {
-                                            navigator.navigate(item.route)
+                                            navigate(item.route)
                                             scope.launch { drawerState.close() }
                                         },
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                                     )
                                 }
                             }
-                        }
-                        // Settings and Sign out are about the app rather than the money, so they take no heading.
-                        DetailDrawerItem(DetailDestination.SETTINGS, currentRoute) {
-                            navigator.navigate(it)
-                            scope.launch { drawerState.close() }
-                        }
-                        NavigationDrawerItem(
-                            label = { Text(stringResource(R.string.action_sign_out)) },
-                            icon = { Icon(painterResource(R.drawable.logout_48px), contentDescription = null) },
-                            selected = false,
-                            onClick = {
+                            Spacer(Modifier.height(12.dp))
+                            // Settings and Sign out are about the app rather than the money, so they take no heading.
+                            DetailDrawerItem(DetailDestination.SETTINGS, currentRoute) {
+                                navigate(it)
                                 scope.launch { drawerState.close() }
-                                confirmingSignOut = true
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
+                            }
+                            NavigationDrawerItem(
+                                label = { Text(stringResource(R.string.action_sign_out)) },
+                                icon = { Icon(painterResource(R.drawable.logout_48px), contentDescription = null) },
+                                selected = false,
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    confirmingSignOut = true
+                                },
+                                modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
                     }
                 },
             ) {
                 screens()
             }
+        }
+        // Close an open phone drawer or floating modal rail on system Back before popping screens.
+        // Composed conditionally so the handler registers afresh on open and sits above NavDisplay's own handler.
+        if (!useRail && drawerState.isOpen) {
+            BackHandler { scope.launch { drawerState.close() } }
+        }
+        if (useRail && !railDocked && railState.targetValue == WideNavigationRailValue.Expanded) {
+            BackHandler { setRailExpanded(false) }
         }
         // Without a rail there is no page for a pane to stand beside.
         if (!useRail) SideEffect { dialogHost.paneRoom = false }
@@ -586,11 +623,19 @@ private fun AnimatedContentTransitionScope<Scene<NavKey>>.tabSlideDirection(): I
 }
 
 /** A destination slides in from the side it lies on in the bottom bar; anything else from [fallback]'s. */
-private fun AnimatedContentTransitionScope<Scene<NavKey>>.tabSlide(fallback: Int): ContentTransform {
+private fun AnimatedContentTransitionScope<Scene<NavKey>>.tabSlide(
+    fallback: Int,
+    spec: FiniteAnimationSpec<IntOffset>,
+): ContentTransform {
     val direction = tabSlideDirection() ?: fallback
-    return slideInHorizontally { fullWidth -> direction * fullWidth } togetherWith
-        slideOutHorizontally { fullWidth -> -direction * fullWidth }
+    return slideInHorizontally(animationSpec = spec) { fullWidth -> direction * fullWidth } togetherWith
+        slideOutHorizontally(animationSpec = spec) { fullWidth -> -direction * fullWidth }
 }
+
+/** Popping back always slides the previous screen in from the start edge and pushes the current one out. */
+private fun slideBack(spec: FiniteAnimationSpec<IntOffset>): ContentTransform =
+    slideInHorizontally(animationSpec = spec) { fullWidth -> -fullWidth } togetherWith
+        slideOutHorizontally(animationSpec = spec) { fullWidth -> fullWidth }
 
 @Composable
 private fun DetailDrawerItem(destination: DetailDestination, currentRoute: NavKey?, onNavigate: (Route) -> Unit) {
@@ -600,7 +645,7 @@ private fun DetailDrawerItem(destination: DetailDestination, currentRoute: NavKe
         icon = { Icon(painterResource(if (selected) destination.iconSelected else destination.icon), contentDescription = null) },
         selected = selected,
         onClick = { onNavigate(destination.route) },
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
     )
 }
 

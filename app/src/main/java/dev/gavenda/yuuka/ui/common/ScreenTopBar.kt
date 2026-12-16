@@ -15,14 +15,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.AppBarWithSearch
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExpandedFullScreenContainedSearchBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -201,7 +205,7 @@ fun MonthSearchTopBar(
 
     val searchBarState = rememberSearchBarState()
     val scope = rememberCoroutineScope()
-    val expanded = searchBarState.currentValue == SearchBarValue.Expanded
+    val expanded = searchBarState.targetValue == SearchBarValue.Expanded
     val collapse: () -> Unit = { scope.launch { searchBarState.animateToCollapsed() } }
     val hasText = search.text.isNotEmpty()
 
@@ -244,8 +248,11 @@ fun MonthSearchTopBar(
             SearchBar(
                 state = searchBarState,
                 inputField = inputField,
-                // The page's width between its margins, rather than the width Material would stop a search bar at.
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
+                // Capped to Material 3's 720dp docked/standalone search bar max width on wide windows.
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 720.dp)
+                    .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 8.dp),
             )
         } else {
             // Wrap in a Box that stays pinned behind the status bar
@@ -257,7 +264,8 @@ fun MonthSearchTopBar(
             ) {
                 AppBarWithSearch(
                     state = searchBarState,
-                    windowInsets = WindowInsets.statusBars,
+                    // The Box above already pads for the status bar and clips against it while the bar scrolls away.
+                    windowInsets = WindowInsets(0),
                     inputField = inputField,
                     navigationIcon = { NavigationMenuButton() },
                     actions = {
@@ -278,8 +286,8 @@ fun MonthSearchTopBar(
         ExpandedFullScreenContainedSearchBar(
             state = searchBarState,
             inputField = inputField,
-            // The results keep the page's surface; the field in them stays the pill it is in the bar.
-            colors = SearchBarDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            // State-aware contained colors keeping the expanded search surface and pill field cohesive.
+            colors = SearchBarDefaults.containedColors(state = searchBarState),
             content = results,
         )
     }
@@ -312,19 +320,15 @@ private fun ClearSearchButton(state: TextFieldState) {
 }
 
 /**
- * The app bar of a detail screen (Settings, and Account types opened from it): back where the drawer
+ * The app bar of a detail screen (Settings, Account types, Holding, Investment activity): back where the drawer
  * button would be. Save the Change is reached from the drawer too but keeps the drawer button, through
  * [ScreenTopBar] with no actions.
  *
- * They show no amounts either, so the bar has no hide-amounts switch.
- *
- * These screens carry no Save — a choice made on one of them is written the moment it is made, the
- * same way the theme switches always were — so the bar has no action of its own to state and the rail
- * no leading action to lend them.
+ * By default it carries no actions; detail screens that display amounts pass `{ AmountVisibilityAction() }`.
  */
 @Composable
-fun DetailTopBar(title: String) {
-    ScreenTopBar(title = title, navigationIcon = { BackButton() }, actions = {})
+fun DetailTopBar(title: String, actions: @Composable RowScope.() -> Unit = {}) {
+    ScreenTopBar(title = title, navigationIcon = { BackButton() }, actions = actions)
 }
 
 /**
@@ -355,7 +359,7 @@ private fun BackButton() {
 
 /** The "someone is looking over my shoulder" switch: masks every figure on screen at once. */
 @Composable
-private fun AmountVisibilityAction() {
+fun AmountVisibilityAction() {
     val shell = LocalAppBarShell.current
     IconButton(onClick = shell.onToggleAmounts) {
         Icon(
@@ -388,6 +392,7 @@ private fun MonthAction(month: String, onClick: () -> Unit) {
  * visible rather than silent. It says nothing at all when there is nothing
  * waiting, which is almost always.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun UnsentChangesBanner(count: Int, sending: Boolean) {
     // The queue can empty a moment after the banner appears, so it stays up for a beat saying what it last
@@ -406,12 +411,12 @@ private fun UnsentChangesBanner(count: Int, sending: Boolean) {
     // It slides down from under the bar and back up into it, rather than growing out of its corner.
     AnimatedVisibility(
         visible = shown,
-        enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+        enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec(), expandFrom = Alignment.Top) + fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()),
+        exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
     ) {
         // Worth noticing, but neither a failure nor an action: tertiary, not error or primary.
         Surface(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.tertiaryContainer,
         ) {
             Column(

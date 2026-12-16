@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,6 +21,7 @@ import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.Category
 import dev.gavenda.yuuka.data.model.CategoryKind
 import dev.gavenda.yuuka.domain.isHexColour
+import dev.gavenda.yuuka.domain.sameName
 import dev.gavenda.yuuka.ui.common.rememberFormSwitch
 import dev.gavenda.yuuka.ui.common.*
 import dev.gavenda.yuuka.ui.settings.SettingsGroupHeader
@@ -101,20 +103,22 @@ internal fun CategoriesScreenContent(
                     EmptyState(
                         stringResource(R.string.categories_empty_title),
                         YuukaMood.Neutral,
-                        description = stringResource(R.string.categories_empty_description)
+                        description = stringResource(R.string.categories_empty_description),
+                        modifier = Modifier.fillParentMaxHeight(),
                     )
                 }
+                return@LazyColumn
             }
 
             state.sections.forEachIndexed { sectionIndex, section ->
                 // Drawn as the settings screen draws its groups: the heading in the accent colour, then the section's
                 // rows as one segmented list. Each row is an item of its own, so the list only composes what is on show.
                 item(key = "section:${section.key}") {
-                    // The list spaces rows a hair apart; a section stands 16dp from the one above and from its heading.
+                    // Section headings sit closer to their own group than to the preceding one (20dp above, 8dp below).
                     Box(
                         modifier = Modifier.animateItem().padding(
-                            top = if (sectionIndex > 0 || state.categories.isEmpty()) SectionGap else 0.dp,
-                            bottom = SectionGap,
+                            top = if (sectionIndex > 0) SectionGap else 0.dp,
+                            bottom = 6.dp,
                         ),
                     ) {
                         SettingsGroupHeader(title = "${section.title} (${section.families.size})")
@@ -245,9 +249,9 @@ internal fun CategoriesScreenContent(
             editing = editing,
             existing = state.categories,
             submitting = submitting,
-            parentOptionsFor = { section -> state.categories.filter { it.parentId == null && !it.archived && it.kind == section.kind } },
+            parentOptionsFor = { section -> state.categories.filter { it.parentId == null && !it.archived && it.system == null && it.kind == section.kind } },
             nextColorFor = { section -> nextColor(state.categories.count { it.kind == section.kind }) },
-            onSave = { name, kind, color ->
+            onSave = { name, kind, color, chosenParentId ->
                 busy.run(
                     formKey,
                     snackbarHostState,
@@ -255,7 +259,7 @@ internal fun CategoriesScreenContent(
                     onSuccess = { creatingIn = null; editing = null },
                 ) {
                     if (editing != null) onUpdateCategory(editing!!.id, name, kind, color)
-                    else onCreateCategory(name, kind, color, creatingParentId)
+                    else onCreateCategory(name, kind, color, chosenParentId)
                 }
             },
             onCancel = { creatingIn = null; editing = null },
@@ -299,19 +303,23 @@ private fun CategoryRow(
         CategoryListItem(
             onClick = onClick.takeUnless { locked },
             shapes = groupedListItemShapes(position, selected),
-            // An open family, parent and subcategories alike, is told apart by a higher surface rather than by indenting.
-            // The category whose form stands beside the list is marked on the highest neutral surface, in the selected shape.
-            colors = if (selected || expanded || indent) {
-                ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
-            } else {
-                ListItemDefaults.colors(containerColor = groupedItemColor)
+            // Selected category uses the M3 secondaryContainer selection role; an open family steps up on neutral surfaces.
+            colors = when {
+                selected -> groupedListItemColors(selected = true)
+                expanded || indent -> ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                else -> ListItemDefaults.colors(containerColor = groupedItemColor)
             },
             leadingContent = {
                 Icon(
                     painterResource(R.drawable.label_fill_48px),
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = harmonisedColor(category.color, MaterialTheme.colorScheme.onSurfaceVariant),
+                    modifier = Modifier
+                        .padding(start = if (indent) 20.dp else 0.dp)
+                        .size(18.dp),
+                    tint = harmonisedColor(
+                        category.color,
+                        if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
                 )
             },
             supportingContent = when {
@@ -325,16 +333,12 @@ private fun CategoryRow(
             },
             trailingContent = if (subCount > 0) {
                 {
-                    // Material's narrow small icon button, filled tonal in the primary role: the touch target, then the container.
+                    // Narrow small tonal icon button (secondaryContainer) so row toggles don't compete with the primary FAB.
                     FilledTonalIconButton(
                         onClick = onToggle,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .size(IconButtonDefaults.smallContainerSize(IconButtonDefaults.IconButtonWidthOption.Narrow)),
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
                     ) {
                         Icon(
                             painterResource(R.drawable.expand_more_48px),
@@ -362,23 +366,31 @@ private fun CategoryRow(
         Box(modifier.fillMaxWidth()) { row() }
         return
     }
+    val addSubLabel = stringResource(R.string.cd_add_sub_to, category.name)
+    val archiveLabel = stringResource(if (category.archived) R.string.cd_restore_item else R.string.cd_archive_item, category.name)
+    val deleteLabel = stringResource(R.string.cd_delete_item, category.name)
     SwipeToRevealActions(
         modifier = modifier.fillMaxWidth(),
+        accessibilityActions = buildList {
+            if (onAddSub != null) add(CustomAccessibilityAction(addSubLabel) { onAddSub(); true })
+            add(CustomAccessibilityAction(archiveLabel) { onArchive(); true })
+            add(CustomAccessibilityAction(deleteLabel) { onDelete(); true })
+        },
         actions = {
             if (onAddSub != null) ActionIconButton(
                 ActionIcon.ADD,
-                stringResource(R.string.cd_add_sub_to, category.name),
+                addSubLabel,
                 onAddSub,
             )
             ActionIconButton(
                 if (category.archived) ActionIcon.RESTORE else ActionIcon.ARCHIVE,
-                stringResource(R.string.cd_archive_item, category.name),
+                archiveLabel,
                 onArchive,
                 loading = archiving,
             )
             ActionIconButton(
                 ActionIcon.DELETE,
-                stringResource(R.string.cd_delete_item, category.name),
+                deleteLabel,
                 onDelete,
                 danger = true,
                 loading = deleting
@@ -437,24 +449,26 @@ private fun CategoryFormContent(
     submitting: Boolean,
     parentOptionsFor: (CategorySection) -> List<Category>,
     nextColorFor: (CategorySection) -> String,
-    onSave: (String, CategoryKind, String) -> Unit,
+    onSave: (String, CategoryKind, String, String?) -> Unit,
     onCancel: () -> Unit,
 ) {
     var name by remember { mutableStateOf(editing?.name ?: "") }
     var selectedSection by remember { mutableStateOf(initialSection) }
+    var selectedParentId by remember { mutableStateOf(parentId) }
     var color by remember { mutableStateOf(editing?.color ?: nextColorFor(initialSection)) }
     val openedName = remember { name }
+    val openedParentId = remember { selectedParentId }
 
     val kind = editing?.kind ?: selectedSection.kind
 
     // A subcategory takes its parent's kind, and its name has to be unique among its siblings of that kind.
-    val siblingsParentId = editing?.parentId ?: parentId
+    val siblingsParentId = editing?.parentId ?: selectedParentId
     val effectiveKind = siblingsParentId?.let { id -> existing.firstOrNull { it.id == id }?.kind } ?: kind
     val form = rememberFormValidation()
     val nameField = form.field(
         "name",
         nameProblem(name, R.string.error_name_taken_category) { taken ->
-            existing.any { it.id != editing?.id && it.name == taken && it.kind == effectiveKind && it.parentId == siblingsParentId }
+            existing.any { it.id != editing?.id && sameName(it.name, taken) && it.kind == effectiveKind && it.parentId == siblingsParentId }
         },
     )
     val colourField = form.field("colour", if (!isHexColour(color)) stringResource(R.string.hex_colour_hint) else null)
@@ -462,11 +476,11 @@ private fun CategoryFormContent(
     FullScreenDialog(
         title = stringResource(if (editing != null) R.string.edit_category else R.string.new_category),
         onDismiss = onCancel,
-        onSave = { onSave(name.trim(), kind, color) },
+        onSave = { onSave(name.trim(), kind, color, selectedParentId) },
         saveEnabled = form.valid(nameField, colourField),
         submitting = submitting,
         // A new category's colour follows its kind until one is picked, so choosing a kind alone is not an entry to lose.
-        dirty = name != openedName || color != (editing?.color ?: nextColorFor(selectedSection)),
+        dirty = name != openedName || selectedParentId != openedParentId || color != (editing?.color ?: nextColorFor(selectedSection)),
     ) {
         // What kind it is leads the form, as the shape of a transaction leads its own. A section is told by its key:
         // the sections are rebuilt as the ledger changes, and the one held here would stop matching.
@@ -477,6 +491,7 @@ private fun CategoryFormContent(
                 onSelect = { key ->
                     val option = sections.first { it.key == key }
                     selectedSection = option
+                    selectedParentId = null
                     color = nextColorFor(option)
                 },
                 label = { key -> sections.first { it.key == key }.title },
@@ -491,12 +506,23 @@ private fun CategoryFormContent(
             field = nameField
         )
 
-        if (editing == null && parentId != null) {
-            val parentName = parentOptionsFor(selectedSection).firstOrNull { it.id == parentId }?.name
-            Text(
-                stringResource(R.string.nested_under, parentName ?: ""),
-                style = MaterialTheme.typography.bodySmall,
-            )
+        if (editing == null) {
+            val parents = parentOptionsFor(selectedSection)
+            if (parentId != null) {
+                val parentName = parents.firstOrNull { it.id == parentId }?.name
+                Text(
+                    stringResource(R.string.nested_under, parentName ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else if (parents.isNotEmpty()) {
+                val noneLabel = stringResource(R.string.parent_category_none)
+                DropdownField(
+                    label = stringResource(R.string.label_parent_category),
+                    value = parents.firstOrNull { it.id == selectedParentId }?.name ?: noneLabel,
+                    options = listOf(SelectOption<String?>(null, noneLabel)) + parents.map { SelectOption<String?>(it.id, it.name) },
+                    onSelect = { selectedParentId = it },
+                )
+            }
         }
 
         ColourField(color = color, onColorChange = { color = it }, field = colourField)

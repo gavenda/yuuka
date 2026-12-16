@@ -12,8 +12,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
@@ -113,6 +115,7 @@ internal fun SubscriptionsScreenContent(
                             Text(
                                 stringResource(R.string.subscriptions_total_paused, pausedCount),
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
@@ -124,7 +127,9 @@ internal fun SubscriptionsScreenContent(
                     EmptyState(
                         stringResource(R.string.subscriptions_empty_title),
                         YuukaMood.Gentle,
-                        description = stringResource(R.string.subscriptions_empty_description),
+                        description = stringResource(
+                            if (activeAccounts.isEmpty()) R.string.subscriptions_empty_no_accounts else R.string.subscriptions_empty_description,
+                        ),
                         modifier = Modifier.fillParentMaxHeight().padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -210,23 +215,37 @@ private fun SubscriptionRow(
     val schedule = stringResource(R.string.subscription_schedule, ordinal(subscription.dayOfMonth)) +
         if (subscription.enabled) " · " + stringResource(R.string.subscription_next, formatLongDate(subscription.nextRunOn)) else ""
 
+    val toggleLabel = stringResource(if (subscription.enabled) R.string.cd_pause_item else R.string.cd_resume_item, subscription.payee)
+    val deleteLabel = stringResource(R.string.cd_delete_item, subscription.payee)
     SwipeToRevealActions(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SegmentedGap / 2),
+        accessibilityActions = listOf(
+            CustomAccessibilityAction(toggleLabel) { onToggle(); true },
+            CustomAccessibilityAction(deleteLabel) { onDelete(); true },
+        ),
         actions = {
             ActionIconButton(
                 if (subscription.enabled) ActionIcon.PAUSE else ActionIcon.RESUME,
-                stringResource(if (subscription.enabled) R.string.cd_pause_item else R.string.cd_resume_item, subscription.payee),
+                toggleLabel,
                 onToggle,
                 loading = toggling,
             )
-            ActionIconButton(ActionIcon.DELETE, stringResource(R.string.cd_delete_item, subscription.payee), onDelete, danger = true)
+            ActionIconButton(ActionIcon.DELETE, deleteLabel, onDelete, danger = true)
         },
     ) {
         // One of the list's rows, drawn by hand: the surface takes the tap and the group's shape, and the
         // headline with what is under it and the amount at the end are a plain row.
         GroupedItem(position = position, modifier = Modifier.fillMaxWidth(), onClick = onEdit, selected = selected) {
+            val secondaryTextColor = if (selected) {
+                MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (subscription.enabled) 1f else 0.72f)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -235,18 +254,30 @@ private fun SubscriptionRow(
                         if (dot != null) Box(Modifier.size(8.dp).clip(CircleShape).background(dot))
                         Text(subscription.payee, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
                         if (!subscription.enabled) {
-                            Text(
-                                stringResource(R.string.subscription_paused_badge),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSecondaryContainer,
+                            ) {
+                                Text(
+                                    stringResource(R.string.subscription_paused_badge),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
                         }
                     }
                     if (subtitle.isNotEmpty()) {
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall)
+                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = secondaryTextColor)
                     }
-                    Text(schedule, style = MaterialTheme.typography.bodySmall)
+                    Text(schedule, style = MaterialTheme.typography.bodySmall, color = secondaryTextColor)
                 }
-                MoneyText(subscription.amount, tone = MoneyTone.SIGNED_ALERT, currency = currency, style = MaterialTheme.typography.titleMedium)
+                MoneyText(
+                    subscription.amount,
+                    tone = if (selected) MoneyTone.NEUTRAL else MoneyTone.SIGNED_ALERT,
+                    currency = currency,
+                    style = MaterialTheme.typography.titleMedium,
+                )
             }
         }
     }
@@ -289,7 +320,6 @@ private fun SubscriptionForm(
     val categoryGroups = remember(direction, categories) {
         groupForPicker(if (direction == Direction.INCOME) incomeCategories(categories) else expenseCategories(categories))
     }
-    val selectable = remember(categoryGroups) { categoryGroups.flatMap { listOf(it.parent) + it.children } }
 
     // Every field's problem is worked out from what it holds now, and shown once its field has been left or a save tried.
     val form = rememberFormValidation()
@@ -391,16 +421,18 @@ private fun SubscriptionForm(
             field = accountField,
         )
 
-        val uncategorizedLabel = stringResource(R.string.category_uncategorized)
-        DropdownField(
+        val frequentCategories = remember(payees, categoryGroups) { frequentCategoryIds(payees, categoryGroups) }
+        CategoryPickerField(
             label = stringResource(R.string.label_category),
-            value = selectable.firstOrNull { it.id == categoryId }?.name ?: uncategorizedLabel,
-            options = categoryOptions(categoryGroups, uncategorizedLabel).map { SelectOption(it.value ?: "", it.label, it.indent) },
+            selectedId = categoryId,
+            groups = categoryGroups,
+            allCategories = categories,
+            frequentIds = frequentCategories,
             onSelect = { categoryId = it },
         )
 
         PickerField(
-            value = startOn.format(DateTimeFormatter.ISO_LOCAL_DATE),
+            value = formatLongDate(startOn.format(DateTimeFormatter.ISO_LOCAL_DATE)),
             label = stringResource(if (editing != null) R.string.label_next_posts_on else R.string.label_starts_on),
             supportingText = stringResource(R.string.subscription_start_hint) +
                 if (editing != null) " " + stringResource(R.string.subscription_restart_hint) else "",

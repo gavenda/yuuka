@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -20,6 +22,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.gavenda.yuuka.R
@@ -47,7 +53,21 @@ fun MonthPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } },
+        title = { Text(stringResource(R.string.month_picker_title)) },
+        confirmButton = if (selected != current) {
+            {
+                TextButton(onClick = { onPicked("%04d-%02d".format(current.year, current.monthValue)) }) {
+                    Text(stringResource(R.string.action_this_month))
+                }
+            }
+        } else {
+            { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
+        },
+        dismissButton = if (selected != current) {
+            { TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) } }
+        } else {
+            null
+        },
         text = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -65,7 +85,10 @@ fun MonthPickerDialog(
                     }
                 }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 8.dp).selectableGroup(),
+                ) {
                     for (row in 0 until 4) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             for (col in 0 until 3) {
@@ -94,18 +117,24 @@ private fun MonthCell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val currentMonthDescription = stringResource(R.string.cd_current_month)
     Surface(
         selected = isSelected,
         onClick = onClick,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = CircleShape,
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         contentColor = when {
             isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
             isCurrent -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.onSurface
         },
-        border = if (isCurrent && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-        modifier = modifier.height(40.dp),
+        border = if (isCurrent && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics {
+                role = Role.RadioButton
+                if (isCurrent) stateDescription = currentMonthDescription
+            },
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(text = label, style = MaterialTheme.typography.bodyLarge)

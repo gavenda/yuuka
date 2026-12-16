@@ -1,7 +1,6 @@
 package dev.gavenda.yuuka.ui.theme
 
 import android.app.Activity
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -48,9 +47,11 @@ fun YuukaTheme(
         ).toColorScheme()
     }
 
+    val motionScheme = MotionScheme.expressive()
     MaterialExpressiveTheme(
-        colorScheme = animateColorScheme(colorScheme, tween(durationMillis = 300)),
-        motionScheme = MotionScheme.expressive(),
+        colorScheme = animateColorScheme(colorScheme, motionScheme.defaultEffectsSpec()),
+        motionScheme = motionScheme,
+        typography = Typography,
         content = content,
     )
 }

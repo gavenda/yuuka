@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,34 +34,44 @@ fun UserAvatar(name: String?, pictureUrl: String?, modifier: Modifier = Modifier
     var failed by remember(pictureUrl) { mutableStateOf(false) }
     val accountLabel = stringResource(R.string.cd_account)
 
-    Box(
-        modifier = modifier
-            .size(size.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primaryContainer)
-            .let { base ->
-                if (onClick != null) {
-                    base.semantics { role = Role.Button }.clickable(onClickLabel = accountLabel, onClick = onClick)
-                } else {
-                    base
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (pictureUrl != null && !failed) {
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(pictureUrl).crossfade(true).build(),
-                contentDescription = accountLabel,
-                modifier = Modifier.size(size.dp).clip(CircleShape),
-                contentScale = ContentScale.Crop,
-                onError = { failed = true },
-            )
-        } else {
-            Text(
-                text = name?.trim()?.take(1)?.uppercase()?.ifEmpty { "?" } ?: "?",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-            )
+    val avatarContent: @Composable (Modifier) -> Unit = { boxModifier ->
+        Box(
+            modifier = boxModifier
+                .size(size.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (pictureUrl != null && !failed) {
+                AsyncImage(
+                    model = ImageRequest.Builder(LocalContext.current).data(pictureUrl).crossfade(true).build(),
+                    contentDescription = if (onClick == null) accountLabel else null,
+                    modifier = Modifier.size(size.dp).clip(CircleShape),
+                    contentScale = ContentScale.Crop,
+                    onError = { failed = true },
+                )
+            } else {
+                Text(
+                    text = name?.trim()?.take(1)?.uppercase()?.ifEmpty { "?" } ?: "?",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            }
         }
+    }
+
+    if (onClick != null) {
+        Box(
+            modifier = modifier
+                .minimumInteractiveComponentSize()
+                .clip(CircleShape)
+                .semantics { role = Role.Button }
+                .clickable(onClickLabel = accountLabel, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            avatarContent(Modifier)
+        }
+    } else {
+        avatarContent(modifier)
     }
 }

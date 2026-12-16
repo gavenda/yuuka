@@ -62,5 +62,13 @@ fun MoneyText(
         amount < 0 -> "−"
         else -> ""
     }
-    Text(text = "$prefix$text", modifier = modifier, style = style, fontSize = fontSize, color = moneyColor(amount, tone))
+    Text(
+        text = "$prefix$text",
+        modifier = modifier,
+        style = style.copy(fontFeatureSettings = "tnum"),
+        fontSize = fontSize,
+        color = moneyColor(amount, tone),
+        maxLines = 1,
+        softWrap = false,
+    )
 }

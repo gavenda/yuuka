@@ -5,6 +5,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.CircularWavyProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -33,6 +35,7 @@ private const val LOAD_AHEAD = 10
  * list is not asked of the server a page at a time; it shows [TRADE_PAGE] and the next as the end comes within
  * reach, as Transactions does, and ends with Yuuka once there are no more. Mirrors `ActivityView.vue`.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ActivityScreen(modifier: Modifier = Modifier, viewModel: InvestmentsViewModel = koinViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -66,15 +69,25 @@ fun ActivityScreen(modifier: Modifier = Modifier, viewModel: InvestmentsViewMode
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         modifier = modifier,
-        topBar = { DetailTopBar(title = stringResource(R.string.investments_activity)) },
+        topBar = {
+            DetailTopBar(
+                title = stringResource(R.string.investments_activity),
+                actions = { AmountVisibilityAction() },
+            )
+        },
     ) { padding ->
+        if (!state.loaded) {
+            Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularWavyProgressIndicator()
+            }
+            return@Scaffold
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.padding(padding).fillMaxWidth(),
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(SegmentedGap),
         ) {
-            if (!state.loaded) return@LazyColumn
             if (state.trades.isEmpty()) {
                 item(key = "empty") {
                     EmptyState(

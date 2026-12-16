@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +37,7 @@ import dev.gavenda.yuuka.domain.AmountVisibility
 import dev.gavenda.yuuka.domain.TransactionRow
 import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.formatTime
+import dev.gavenda.yuuka.domain.groupForPicker
 import dev.gavenda.yuuka.ui.common.rememberFormSwitch
 import dev.gavenda.yuuka.ui.investments.InvestmentsViewModel
 import dev.gavenda.yuuka.ui.investments.TradeForm
@@ -120,6 +123,8 @@ fun TransactionsScreen(
         tradeForm = { trade, onDismiss ->
             TradeForm(
                 state = investmentState,
+                searchEtfs = investments::searchEtfs,
+                addSecurity = investments::addSecurity,
                 onSave = { investments.updateTrade(trade.id, it) },
                 onDismiss = onDismiss,
                 editing = trade,
@@ -195,7 +200,10 @@ internal fun TransactionsScreenContent(
     val accountOptions = remember(state.accounts) { state.accounts.map { FilterOption(it.id, it.name) } }
     val categoryOptions = remember(state.categories, uncategorizedLabel) {
         listOf(FilterOption(UNCATEGORIZED_FILTER_ID, uncategorizedLabel)) +
-            state.categories.filter { it.parentId == null }.map { FilterOption(it.id, it.name) }
+            groupForPicker(state.categories).flatMap { group ->
+                listOf(FilterOption(group.parent.id, group.parent.name)) +
+                    group.children.map { child -> FilterOption(child.id, "${group.parent.name} › ${child.name}") }
+            }
     }
     val tagOptions = remember(state.tags) { state.tags.map { FilterOption(it.id, it.name) } }
     // Each filter button opens its options as a row of chips under the bar; pressing it again puts the row away.
@@ -246,6 +254,15 @@ internal fun TransactionsScreenContent(
         pendingDelete = row.transaction
     }
 
+    val hasActiveFilters = state.accountFilter.isNotEmpty() || state.categoryFilter.isNotEmpty() || state.tagFilter.isNotEmpty() || state.searchText.isNotBlank()
+    val clearAllFilters: () -> Unit = {
+        if (state.accountFilter.isNotEmpty()) onAccountFilterChange(emptySet())
+        if (state.categoryFilter.isNotEmpty()) onCategoryFilterChange(emptySet())
+        if (state.tagFilter.isNotEmpty()) onTagFilterChange(emptySet())
+        if (searchFieldState.text.isNotEmpty()) searchFieldState.clearText()
+        openFilter = null
+    }
+
     Scaffold(
         // The shell's own Scaffold already keeps the page clear of the system bars and the bottom bar.
         contentWindowInsets = WindowInsets(0),
@@ -278,6 +295,7 @@ internal fun TransactionsScreenContent(
             // Room for the last row to clear the button that floats over the list.
             contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
             openId = form?.editing?.id ?: tradeEditing?.transactionId,
+            onClearFilters = if (hasActiveFilters) clearAllFilters else null,
             onOpen = openEdit,
             onDelete = askDelete,
             onLoadMore = onLoadMore,
@@ -393,6 +411,7 @@ private fun TransactionList(
     contentPadding: PaddingValues,
     /** The transaction whose form stands beside the list, which its row is marked as. */
     openId: String?,
+    onClearFilters: (() -> Unit)?,
     onOpen: (TransactionRow) -> Unit,
     onDelete: (TransactionRow) -> Unit,
     onLoadMore: () -> Unit,
@@ -401,6 +420,8 @@ private fun TransactionList(
 ) {
     val error = (state.status as? ScreenStatus.Error)?.message
     val grouped = remember(state.rows) { groupByDate(state.rows) }
+    val currenciesByAccount = remember(state.accounts) { state.accounts.associate { it.id to it.currency } }
+    val currencyOf: (String) -> String = { accountId -> currenciesByAccount[accountId] ?: state.currency }
     LoadMoreAtEnd(listState, state, onLoadMore)
 
     LazyColumn(modifier = modifier, state = listState, contentPadding = contentPadding) {
@@ -410,18 +431,36 @@ private fun TransactionList(
             item { Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
         }
 
-        if (state.rows.isEmpty() && state.status != ScreenStatus.Loading) {
+        if (state.rows.isEmpty() && state.status == ScreenStatus.Loading) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularWavyProgressIndicator()
+                }
+            }
+        } else if (state.rows.isEmpty()) {
             item {
                 EmptyState(
                     stringResource(R.string.transactions_empty_title),
                     YuukaMood.Uneasy,
-                    modifier = Modifier.fillParentMaxHeight().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 48.dp),
                     description = stringResource(R.string.transactions_empty_description),
+                    action = onClearFilters?.let { clear ->
+                        {
+                            FilledTonalButton(onClick = clear) {
+                                Text(stringResource(R.string.action_clear_filters))
+                            }
+                        }
+                    },
                 )
             }
         } else {
             grouped.forEach { (date, rows) ->
                 item(key = "day:$date", contentType = "day") {
+                    val dayCurrencies = rows.filterIsInstance<TransactionRow.Single>().map { currencyOf(it.transaction.accountId) }.toSet()
+                    val dayCurrency = if (dayCurrencies.size == 1) dayCurrencies.first() else state.currency
                     // A day's heading, drawn like the account groups': the date in primary, its
                     // net at the end, inset past the rows it names.
                     Row(
@@ -433,14 +472,14 @@ private fun TransactionList(
                             formatLongDate(date),
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        MoneyText(dailyAccrued(rows), tone = MoneyTone.SIGNED, currency = state.currency, style = MaterialTheme.typography.titleMedium)
+                        MoneyText(dailyAccrued(rows), tone = MoneyTone.SIGNED, currency = dayCurrency, style = MaterialTheme.typography.titleMedium)
                     }
                 }
                 itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
                     TransactionRowItem(
                         row = row,
                         position = positionInGroup(index, rows.lastIndex),
-                        currency = state.currency,
+                        currencyOf = currencyOf,
                         selected = openId != null && row.transaction.id == openId,
                         onClick = { onOpen(row) },
                         onDelete = { onDelete(row) },
@@ -471,6 +510,8 @@ private fun TransactionResults(
     modifier: Modifier = Modifier,
 ) {
     val error = (state.status as? ScreenStatus.Error)?.message
+    val currenciesByAccount = remember(state.accounts) { state.accounts.associate { it.id to it.currency } }
+    val currencyOf: (String) -> String = { accountId -> currenciesByAccount[accountId] ?: state.currency }
     val listState = rememberLazyListState()
     LoadMoreAtEnd(listState, state, onLoadMore)
 
@@ -492,7 +533,7 @@ private fun TransactionResults(
             }
         } else {
             items(state.rows, key = { it.key }) { row ->
-                TransactionResultItem(row = row, currency = state.currency, onClick = { onOpen(row) })
+                TransactionResultItem(row = row, currencyOf = currencyOf, onClick = { onOpen(row) })
             }
 
             if (state.hasMore) {
@@ -504,7 +545,8 @@ private fun TransactionResults(
 
 /** One transaction as Material's own list item, on the search view's colour rather than a container of its own. */
 @Composable
-private fun TransactionResultItem(row: TransactionRow, currency: String, onClick: () -> Unit) {
+private fun TransactionResultItem(row: TransactionRow, currencyOf: (String) -> String, onClick: () -> Unit) {
+    val visibility = koinInject<AmountVisibility>()
     val transaction = row.transaction
     val where = when (row) {
         is TransactionRow.Transfer -> stringResource(R.string.transfer_account_flow, row.fromAccountName.orEmpty(), row.toAccountName.orEmpty())
@@ -529,8 +571,21 @@ private fun TransactionResultItem(row: TransactionRow, currency: String, onClick
         supportingContent = if (supporting.isNotEmpty()) ({ Text(supporting) }) else null,
         trailingContent = {
             when (row) {
-                is TransactionRow.Transfer -> MoneyText(row.amount, tone = MoneyTone.TRANSFER, currency = currency, style = MaterialTheme.typography.bodyLarge)
-                is TransactionRow.Single -> MoneyText(transaction.amount, tone = MoneyTone.SIGNED_ALERT, currency = currency, style = MaterialTheme.typography.bodyLarge)
+                is TransactionRow.Transfer -> {
+                    val fromCurrency = currencyOf(row.leg.accountId)
+                    val toCurrency = currencyOf(row.inflow.accountId)
+                    Column(horizontalAlignment = Alignment.End) {
+                        MoneyText(row.amount, tone = MoneyTone.TRANSFER, currency = fromCurrency, style = MaterialTheme.typography.bodyLarge)
+                        if (fromCurrency != toCurrency) {
+                            Text(
+                                "→ ${visibility.displayMoney(row.inflow.amount, toCurrency)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    }
+                }
+                is TransactionRow.Single -> MoneyText(transaction.amount, tone = MoneyTone.SIGNED_ALERT, currency = currencyOf(transaction.accountId), style = MaterialTheme.typography.bodyLarge)
             }
         },
         content = { Text(rowTitle(row)) },
@@ -593,7 +648,7 @@ private fun dailyAccrued(rows: List<TransactionRow>): Long =
 private fun TransactionRowItem(
     row: TransactionRow,
     position: ItemPosition,
-    currency: String,
+    currencyOf: (String) -> String,
     selected: Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit,
@@ -608,36 +663,57 @@ private fun TransactionRowItem(
         is TransactionRow.Single -> row.transaction.tags
     }
 
+    val deleteLabel = stringResource(R.string.action_delete)
     SwipeToRevealActions(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = SegmentedGap / 2),
-        actions = { ActionIconButton(ActionIcon.DELETE, stringResource(R.string.action_delete), onDelete, danger = true) },
+        accessibilityActions = listOf(CustomAccessibilityAction(deleteLabel) { onDelete(); true }),
+        actions = { ActionIconButton(ActionIcon.DELETE, deleteLabel, onDelete, danger = true) },
     ) {
         // One of the day's rows rather than a card of its own: round where the day starts and ends,
         // near-square where it meets the row beside it, as the account groups are drawn.
         GroupedItem(position = position, modifier = Modifier.fillMaxWidth(), onClick = onClick, selected = selected) {
+          val secondaryColor = if (selected) {
+              MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+          } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+          }
           Column {
             // The headline, what is under it and the figures at the end sit in a plain row of two columns;
             // the card, the tap target and the notes row below stay outside it.
             when (row) {
                 is TransactionRow.Transfer -> {
+                    val fromCurrency = currencyOf(row.leg.accountId)
+                    val toCurrency = currencyOf(row.inflow.accountId)
                     TransactionSummary(
                         title = { Text(rowTitle(row), style = MaterialTheme.typography.titleMedium) },
                         supporting = {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AccountFlow(row.fromAccountName.orEmpty(), row.toAccountName.orEmpty())
                                 formatTime(row.leg.occurredOn)?.let { time ->
-                                    Text(time, style = MaterialTheme.typography.bodySmall)
+                                    Text(time, style = MaterialTheme.typography.bodySmall, color = secondaryColor)
                                 }
                             }
                         },
                         trailing = {
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                MoneyText(row.amount, tone = MoneyTone.TRANSFER, currency = currency, style = MaterialTheme.typography.titleMedium)
+                                MoneyText(
+                                    row.amount,
+                                    tone = if (selected) MoneyTone.NEUTRAL else MoneyTone.TRANSFER,
+                                    currency = fromCurrency,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                if (fromCurrency != toCurrency) {
+                                    Text(
+                                        "→ ${visibility.displayMoney(row.inflow.amount, toCurrency)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) secondaryColor else MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
                                 Text(
-                                    visibility.displayMoney(row.leg.runningBalance, currency),
+                                    visibility.displayMoney(row.leg.runningBalance, fromCurrency),
                                     style = MaterialTheme.typography.bodySmall,
                                     // An overdrawn account reads in the error colour, as its balance does on the Accounts screen.
-                                    color = if (row.leg.runningBalance < 0) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                    color = if (!selected && row.leg.runningBalance < 0) MaterialTheme.colorScheme.error else secondaryColor,
                                 )
                                 row.categoryName?.let { name -> CategoryLabel(name, row.categoryColor) }
                             }
@@ -647,6 +723,7 @@ private fun TransactionRowItem(
 
                 is TransactionRow.Single -> {
                     val transaction = row.transaction
+                    val rowCurrency = currencyOf(transaction.accountId)
                     TransactionSummary(
                         title = { Text(rowTitle(row), style = MaterialTheme.typography.titleMedium) },
                         supporting = {
@@ -654,27 +731,33 @@ private fun TransactionRowItem(
                                 Text(
                                     transaction.accountName.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = secondaryColor,
                                 )
                                 if (transaction.automated) {
                                     Text(
                                         stringResource(R.string.automated_badge),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.tertiary,
+                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.tertiary,
                                     )
                                 }
                                 formatTime(transaction.occurredOn)?.let { time ->
-                                    Text(time, style = MaterialTheme.typography.bodySmall)
+                                    Text(time, style = MaterialTheme.typography.bodySmall, color = secondaryColor)
                                 }
                             }
                         },
                         trailing = {
                             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                MoneyText(transaction.amount, tone = MoneyTone.SIGNED_ALERT, currency = currency, style = MaterialTheme.typography.titleMedium)
+                                MoneyText(
+                                    transaction.amount,
+                                    tone = if (selected) MoneyTone.NEUTRAL else MoneyTone.SIGNED_ALERT,
+                                    currency = rowCurrency,
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
                                 Text(
-                                    visibility.displayMoney(transaction.runningBalance, currency),
+                                    visibility.displayMoney(transaction.runningBalance, rowCurrency),
                                     style = MaterialTheme.typography.bodySmall,
                                     // An overdrawn account reads in the error colour, as its balance does on the Accounts screen.
-                                    color = if (transaction.runningBalance < 0) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                    color = if (!selected && transaction.runningBalance < 0) MaterialTheme.colorScheme.error else secondaryColor,
                                 )
                                 transaction.categoryName?.let { name -> CategoryLabel(name, transaction.categoryColor) }
                             }
@@ -695,21 +778,22 @@ private fun TransactionRowItem(
                     ) {
                         Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (notes.isNotEmpty()) {
-                                Icon(painterResource(R.drawable.edit_note_48px),
+                                Icon(
+                                    painterResource(R.drawable.edit_note_48px),
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = secondaryColor,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
                                     notes,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = secondaryColor,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
                         }
                         // Sized to what they hold, but never past 60% of the row, so a long tag list wraps rather than crowding the notes out.
-                        if (tags.isNotEmpty()) TagChips(tags, modifier = Modifier.widthIn(max = maxChipsWidth))
+                        if (tags.isNotEmpty()) TagChips(tags, selected = selected, modifier = Modifier.widthIn(max = maxChipsWidth))
                     }
                 }
             }
@@ -720,31 +804,33 @@ private fun TransactionRowItem(
 
 /** A transaction's tags as small chips, wrapping onto further lines and packed toward the end of the row. */
 @Composable
-private fun TagChips(tags: List<TransactionTag>, modifier: Modifier = Modifier) {
+private fun TagChips(tags: List<TransactionTag>, selected: Boolean = false, modifier: Modifier = Modifier) {
     FlowRow(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        tags.forEach { tag -> TagChip(tag.name, tag.color) }
+        tags.forEach { tag -> TagChip(tag.name, tag.color, selected = selected) }
     }
 }
 
 /** Read-only on a card: it is a label, and a tap on the card still opens the transaction. */
 @Composable
-private fun TagChip(name: String, colorHex: String) {
+private fun TagChip(name: String, colorHex: String, selected: Boolean = false) {
+    val labelColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+    val borderColor = if (selected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outlineVariant
     Surface(
         shape = MaterialTheme.shapes.small,
         color = Color.Transparent,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, borderColor),
     ) {
         Row(
             modifier = Modifier.heightIn(min = 24.dp).padding(horizontal = 8.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(painterResource(R.drawable.label_fill_48px), contentDescription = null, modifier = Modifier.size(14.dp), tint = harmonisedColor(colorHex, MaterialTheme.colorScheme.onSurfaceVariant))
-            Text(name, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(painterResource(R.drawable.label_fill_48px), contentDescription = null, modifier = Modifier.size(14.dp), tint = harmonisedColor(colorHex, labelColor))
+            Text(name, style = MaterialTheme.typography.labelSmall, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

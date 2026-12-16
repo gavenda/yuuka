@@ -10,16 +10,19 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,6 +49,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -228,9 +232,27 @@ private fun FullScreenDialogWindow(spec: FullScreenDialogSpec, leaving: Boolean,
             LaunchedEffect(Unit) { onGone() }
             return
         }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Box(modifier = Modifier.padding(24.dp).widthIn(max = 560.dp)) {
-                Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        val currentClose by rememberUpdatedState(close)
+        Dialog(
+            onDismissRequest = close,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { detectTapGestures { currentClose() } }
+                    .safeDrawingPadding()
+                    .imePadding(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .widthIn(min = 280.dp, max = 560.dp)
+                        .pointerInput(Unit) { detectTapGestures {} },
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
                     Column {
                         Text(
                             title,
@@ -257,7 +279,8 @@ private fun FullScreenDialogWindow(spec: FullScreenDialogSpec, leaving: Boolean,
                         }
                     }
                 }
-                // No snackbar host: one here would draw on the dialog itself. A save closes it before confirming.
+                // Draws any save error above the scrim at the foot of the screen rather than over the dialog itself.
+                OverlaySnackbarHost(modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
     } else {
@@ -315,7 +338,11 @@ private fun FullScreenDialogWindow(spec: FullScreenDialogSpec, leaving: Boolean,
                             },
                             actions = {
                                 if (onSave != null) {
-                                    Button(onClick = onSave, enabled = canSave) {
+                                    TextButton(
+                                        onClick = onSave,
+                                        enabled = canSave,
+                                        modifier = Modifier.padding(end = 8.dp),
+                                    ) {
                                         if (submitting) MutationLoadingIndicator() else Text(stringResource(R.string.action_save))
                                     }
                                 }
@@ -414,12 +441,18 @@ private fun FormPane(entry: FullScreenDialogEntry, onGone: () -> Unit) {
                     actions = {
                         if (onSave != null) {
                             // Off the pane's rounded edge, which a phone's bar has no need to keep from.
-                            Button(onClick = onSave, enabled = spec.saveEnabled && !submitting, modifier = Modifier.padding(end = 8.dp)) {
+                            TextButton(
+                                onClick = onSave,
+                                enabled = spec.saveEnabled && !submitting,
+                                modifier = Modifier.padding(end = 8.dp),
+                            ) {
                                 if (submitting) MutationLoadingIndicator() else Text(stringResource(R.string.action_save))
                             }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+                    // The shell's Scaffold already pads the pane clear of the status bar.
+                    windowInsets = WindowInsets(0),
                 )
                 Column(
                     modifier = Modifier

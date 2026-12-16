@@ -66,6 +66,7 @@ val repositoryModule = module {
             transactionDao = get(),
             transferDao = get(),
             budgetDao = get(),
+            payeeDao = get(),
             subscriptionDao = get(),
             investmentDao = get(),
         )
@@ -103,7 +104,7 @@ val repositoryModule = module {
         )
     }
 
-    single { SubscriptionRepository(get(), get(), get(), get()) }
+    single { SubscriptionRepository(get(), get(), get(), get(), get()) }
 
     single {
         InvestmentRepository(

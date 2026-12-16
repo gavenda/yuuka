@@ -15,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.AccountType
+import dev.gavenda.yuuka.domain.sameName
 import dev.gavenda.yuuka.ui.common.*
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -162,36 +164,60 @@ internal fun AccountTypesScreenContent(
             // Rows of the block sit a hair apart, the way a settings group is drawn.
             verticalArrangement = Arrangement.spacedBy(SegmentedGap),
         ) {
+            if (visible.isEmpty()) {
+                item {
+                    EmptyState(
+                        stringResource(R.string.account_types_empty_title),
+                        YuukaMood.Neutral,
+                        description = stringResource(R.string.account_types_empty_description),
+                        modifier = Modifier.fillParentMaxHeight(),
+                    )
+                }
+            }
             // One row per type, its accounts counted at the end, drawn as one connected block.
             itemsIndexed(visible, key = { _, type -> type.id }) { index, type ->
                 val archiveKey = "type-archive:${type.id}"
                 val deleteKey = "type-delete:${type.id}"
                 val dragging = type.id == draggingId
+                val archiveLabel = stringResource(if (type.archived) R.string.cd_restore_item else R.string.cd_archive_item, type.name)
+                val deleteLabel = stringResource(R.string.cd_delete_item, type.name)
+                val onToggleArchive = {
+                    busy.run(
+                        archiveKey,
+                        snackbarHostState,
+                        successMessage = if (type.archived) typeRestoredMessage else typeArchivedMessage,
+                    ) { onSetArchived(type.id, !type.archived) }
+                }
+                val onDeleteType = {
+                    busy.run(deleteKey, snackbarHostState, successMessage = typeDeletedMessage) { onDelete(type.id) }
+                }
                 SwipeToRevealActions(
-                    // The dragged row follows the finger above the rest; the others slide aside as it passes.
+                    // The dragged row lifts above the rest with elevation and follows the finger.
                     modifier = if (dragging) {
-                        Modifier.fillMaxWidth().zIndex(1f).graphicsLayer { translationY = dragOffset }
+                        Modifier
+                            .fillMaxWidth()
+                            .zIndex(1f)
+                            .graphicsLayer { translationY = dragOffset }
+                            .shadow(elevation = 6.dp, shape = MaterialTheme.shapes.large)
                     } else {
                         Modifier.fillMaxWidth().animateItem()
+                    },
+                    accessibilityActions = buildList {
+                        add(CustomAccessibilityAction(archiveLabel) { onToggleArchive(); true })
+                        if (type.accountCount == 0) add(CustomAccessibilityAction(deleteLabel) { onDeleteType(); true })
                     },
                     actions = {
                         ActionIconButton(
                             if (type.archived) ActionIcon.RESTORE else ActionIcon.ARCHIVE,
-                            stringResource(R.string.cd_archive_item, type.name),
-                            {
-                                busy.run(
-                                    archiveKey,
-                                    snackbarHostState,
-                                    successMessage = if (type.archived) typeRestoredMessage else typeArchivedMessage,
-                                ) { onSetArchived(type.id, !type.archived) }
-                            },
+                            archiveLabel,
+                            onToggleArchive,
                             loading = busy.isBusy(archiveKey),
                         )
                         // A type still in use cannot be deleted: the API reports how many accounts hold it.
                         ActionIconButton(
                             ActionIcon.DELETE,
-                            stringResource(R.string.cd_delete_item, type.name),
-                            { busy.run(deleteKey, snackbarHostState, successMessage = typeDeletedMessage) { onDelete(type.id) } },
+                            deleteLabel,
+                            onDeleteType,
                             danger = true,
                             enabled = type.accountCount == 0,
                             loading = busy.isBusy(deleteKey),
@@ -201,8 +227,12 @@ internal fun AccountTypesScreenContent(
                     ListItem(
                         modifier = Modifier.fillMaxWidth(),
                         onClick = { renaming = type },
-                        shapes = groupedListItemShapes(positionInGroup(index, visible.lastIndex)),
-                        colors = ListItemDefaults.colors(containerColor = groupedItemColor),
+                        shapes = groupedListItemShapes(
+                            position = if (dragging) ItemPosition.Single else positionInGroup(index, visible.lastIndex),
+                        ),
+                        colors = ListItemDefaults.colors(
+                            containerColor = if (dragging) MaterialTheme.colorScheme.surfaceContainerHighest else groupedItemColor,
+                        ),
                         content = { Text(if (type.archived) stringResource(R.string.name_archived, type.name) else type.name) },
                         trailingContent = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,7 +335,7 @@ private fun AccountTypeNameDialog(
     val form = rememberFormValidation()
     val nameField = form.field(
         "name",
-        nameProblem(name, R.string.error_name_taken_account_type) { candidate -> existing.any { it.id != type?.id && it.name == candidate } },
+        nameProblem(name, R.string.error_name_taken_account_type) { candidate -> existing.any { it.id != type?.id && sameName(it.name, candidate) } },
     )
 
     AlertDialog(
@@ -322,7 +352,7 @@ private fun AccountTypeNameDialog(
             )
         },
         confirmButton = {
-            Button(enabled = !submitting && form.valid(nameField), onClick = { onSave(name.trim()) }) {
+            TextButton(enabled = !submitting && form.valid(nameField), onClick = { onSave(name.trim()) }) {
                 if (submitting) {
                     MutationLoadingIndicator()
                 } else {

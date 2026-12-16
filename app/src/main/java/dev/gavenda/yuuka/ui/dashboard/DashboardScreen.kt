@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -12,6 +13,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -29,9 +31,24 @@ import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
-fun DashboardScreen(onOpenInvestments: () -> Unit, modifier: Modifier = Modifier, viewModel: DashboardViewModel = koinViewModel()) {
+fun DashboardScreen(
+    onOpenInvestments: () -> Unit,
+    onOpenAccounts: () -> Unit = {},
+    onOpenBudget: () -> Unit = {},
+    onOpenSubscriptions: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    viewModel: DashboardViewModel = koinViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    DashboardScreenContent(state = state, modifier = modifier, onMonthChange = viewModel::setMonth, onOpenInvestments = onOpenInvestments)
+    DashboardScreenContent(
+        state = state,
+        modifier = modifier,
+        onMonthChange = viewModel::setMonth,
+        onOpenInvestments = onOpenInvestments,
+        onOpenAccounts = onOpenAccounts,
+        onOpenBudget = onOpenBudget,
+        onOpenSubscriptions = onOpenSubscriptions,
+    )
 }
 
 /** From this page width the sections stand in two columns: the month on the left, where things stand overall on the right. */
@@ -50,6 +67,9 @@ internal fun DashboardScreenContent(
     modifier: Modifier = Modifier,
     onMonthChange: (String) -> Unit = {},
     onOpenInvestments: () -> Unit = {},
+    onOpenAccounts: () -> Unit = {},
+    onOpenBudget: () -> Unit = {},
+    onOpenSubscriptions: () -> Unit = {},
 ) {
     // Scrolling down gives the page the bar's height back; the first scroll up returns it.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(rememberTopAppBarState())
@@ -58,12 +78,29 @@ internal fun DashboardScreenContent(
         // The shell's own Scaffold already keeps the page clear of the system bars and the bottom bar.
         contentWindowInsets = WindowInsets(0),
         modifier = modifier.appBarScroll(scrollBehavior),
-        topBar = { MonthTopBar(month = state.month, onMonthChange = onMonthChange, scrollBehavior = scrollBehavior) },
+        topBar = {
+            MonthTopBar(
+                month = state.month,
+                onMonthChange = onMonthChange,
+                scrollBehavior = scrollBehavior,
+                title = stringResource(R.string.destination_dashboard),
+            )
+        },
     ) { padding ->
+        if (state.summary == null && state.status == ScreenStatus.Loading) {
+            Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularWavyProgressIndicator()
+            }
+            return@Scaffold
+        }
         BoxWithConstraints(modifier = Modifier.padding(padding).fillMaxSize()) {
             val twoColumns = maxWidth >= TwoColumnMinWidth
+            val horizontalMargin = if (twoColumns) 24.dp else 16.dp
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = horizontalMargin, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(SectionSpacing),
             ) {
                 val error = (state.status as? ScreenStatus.Error)?.message
@@ -75,19 +112,19 @@ internal fun DashboardScreenContent(
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         // A carousel bleeding through the page's padding would scroll into the gap between the columns.
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SectionSpacing)) {
-                            MonthSection(state, edgeBleed = 0.dp)
-                            AttentionSection(state)
+                            MonthSection(state, edgeBleed = 0.dp, onOpenBudget = onOpenBudget)
+                            AttentionSection(state, onOpenBudget = onOpenBudget, onOpenSubscriptions = onOpenSubscriptions)
                             BreakdownSection(state)
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(SectionSpacing)) {
-                            OverallSection(state, onOpenInvestments)
+                            OverallSection(state, onOpenInvestments = onOpenInvestments, onOpenAccounts = onOpenAccounts)
                         }
                     }
                 } else {
-                    MonthSection(state, edgeBleed = 16.dp)
-                    AttentionSection(state)
+                    MonthSection(state, edgeBleed = 16.dp, onOpenBudget = onOpenBudget)
+                    AttentionSection(state, onOpenBudget = onOpenBudget, onOpenSubscriptions = onOpenSubscriptions)
                     BreakdownSection(state)
-                    OverallSection(state, onOpenInvestments)
+                    OverallSection(state, onOpenInvestments = onOpenInvestments, onOpenAccounts = onOpenAccounts)
                 }
             }
         }
@@ -115,7 +152,7 @@ private fun DashboardSection(title: String, content: @Composable ColumnScope.() 
  * then its other figures, then how it stands against the plan.
  */
 @Composable
-private fun MonthSection(state: DashboardUiState, edgeBleed: Dp) {
+private fun MonthSection(state: DashboardUiState, edgeBleed: Dp, onOpenBudget: () -> Unit) {
     val summary = state.summary
     val net = summary?.net ?: 0
     val pace = budgetPace(summary?.categories.orEmpty(), state.month)
@@ -173,14 +210,14 @@ private fun MonthSection(state: DashboardUiState, edgeBleed: Dp) {
 
         val incomePercent = incomeProgress(summary?.income ?: 0, summary?.plannedIncome ?: 0)
         if (pace != null || incomePercent != null) {
-            PlanCard(pace, summary?.income ?: 0, summary?.plannedIncome ?: 0, incomePercent, state.currency)
+            PlanCard(pace, summary?.income ?: 0, summary?.plannedIncome ?: 0, incomePercent, state.currency, onOpen = onOpenBudget)
         }
     }
 }
 
 /** What wants doing something about: categories past their plan or heading there, and what is still to post. Left out with none. */
 @Composable
-private fun AttentionSection(state: DashboardUiState) {
+private fun AttentionSection(state: DashboardUiState, onOpenBudget: () -> Unit, onOpenSubscriptions: () -> Unit) {
     val categories = state.summary?.categories.orEmpty()
     val over = overBudget(categories)
     val ahead = aheadOfPace(categories, state.month)
@@ -190,9 +227,9 @@ private fun AttentionSection(state: DashboardUiState) {
     if (over.isEmpty() && ahead.isEmpty() && upcoming.isEmpty()) return
 
     DashboardSection(stringResource(R.string.dashboard_section_attention)) {
-        if (over.isNotEmpty()) OverBudgetCard(over, state.currency)
-        if (ahead.isNotEmpty() && pace?.day != null) AheadOfPaceCard(ahead, pace.day, pace.days, state.currency)
-        if (upcoming.isNotEmpty()) StillToPostCard(upcoming, state.currency)
+        if (over.isNotEmpty()) OverBudgetCard(over, state.currency, onOpen = onOpenBudget)
+        if (ahead.isNotEmpty() && pace?.day != null) AheadOfPaceCard(ahead, pace.day, pace.days, state.currency, onOpen = onOpenBudget)
+        if (upcoming.isNotEmpty()) StillToPostCard(upcoming, state.currency, onOpen = onOpenSubscriptions)
     }
 }
 
@@ -271,7 +308,7 @@ private fun BreakdownSection(state: DashboardUiState) {
 
 /** Where things stand beyond the month: net worth and how it has moved, the months before, the holdings and the accounts. */
 @Composable
-private fun OverallSection(state: DashboardUiState, onOpenInvestments: () -> Unit) {
+private fun OverallSection(state: DashboardUiState, onOpenInvestments: () -> Unit, onOpenAccounts: () -> Unit) {
     DashboardSection(stringResource(R.string.dashboard_section_overall)) {
         StatCard(
             label = stringResource(R.string.net_worth),
@@ -289,7 +326,7 @@ private fun OverallSection(state: DashboardUiState, onOpenInvestments: () -> Uni
         state.investments?.let { InvestmentsCard(it, onOpen = onOpenInvestments) }
 
         val groups = accountGroups(state.summary?.accounts.orEmpty())
-        if (groups.isNotEmpty()) AccountsCard(groups, mixedCurrencies(state.summary?.accounts.orEmpty()))
+        if (groups.isNotEmpty()) AccountsCard(groups, mixedCurrencies(state.summary?.accounts.orEmpty()), onOpen = onOpenAccounts)
     }
 }
 

@@ -1,5 +1,6 @@
 package dev.gavenda.yuuka.ui.common
 
+import android.text.format.DateFormat
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -7,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import dev.gavenda.yuuka.R
 import java.time.Instant
@@ -43,7 +45,7 @@ fun YuukaDatePickerDialog(
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            Button(
+            TextButton(
                 enabled = state.selectedDateMillis != null,
                 onClick = {
                     state.selectedDateMillis?.let { onPicked(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
@@ -66,7 +68,8 @@ fun YuukaTimePickerDialog(
     onDismiss: () -> Unit,
     onPicked: (LocalTime) -> Unit,
 ) {
-    val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = false)
+    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = is24Hour)
     // A Boolean rather than the mode itself: TimePickerDisplayMode is a value class, which cannot be saved in a Bundle.
     var typing by rememberSaveable { mutableStateOf(false) }
     val displayMode = if (typing) TimePickerDisplayMode.Input else TimePickerDisplayMode.Scroll
@@ -74,7 +77,7 @@ fun YuukaTimePickerDialog(
     VibrantTimePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            Button(
+            TextButton(
                 enabled = state.isInputValid,
                 onClick = { onPicked(LocalTime.of(state.hour, state.minute)) },
             ) { Text(stringResource(R.string.action_ok)) }

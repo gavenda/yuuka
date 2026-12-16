@@ -1,6 +1,8 @@
 package dev.gavenda.yuuka.ui.common
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -15,6 +17,11 @@ import androidx.compose.ui.Modifier
 fun WithSnackbarOverlay(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier) {
         content()
-        OverlaySnackbarHost(modifier = Modifier.align(Alignment.BottomCenter))
+        OverlaySnackbarHost(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding(),
+        )
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.EtfMatch
@@ -23,6 +24,7 @@ import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.EtfExchanges
 import dev.gavenda.yuuka.domain.dividendTax
 import dev.gavenda.yuuka.domain.etfDividendTax
+import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.ibkrFees
 import dev.gavenda.yuuka.domain.isEtf
 import dev.gavenda.yuuka.domain.isFund
@@ -46,6 +48,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 private val KINDS = listOf(TradeKinds.BUY, TradeKinds.SELL, TradeKinds.DIVIDEND)
 
@@ -322,6 +325,7 @@ fun TradeForm(
                 search = searchEtfs,
                 resolve = addSecurity,
                 onLookupFailed = { etfLookupFailed = it },
+                onClear = { symbol = null },
                 onSelect = { picked ->
                     symbol = picked.symbol
                     // The security fills in the account that already holds it, as a payee fills in the rest — or,
@@ -346,18 +350,20 @@ fun TradeForm(
             hint = held?.takeIf { it.units > 0 }?.let { stringResource(R.string.investments_held_hint, unitsText(it.units)) },
         )
 
+        val localizedTime = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PickerField(
-                value = date.format(DateTimeFormatter.ISO_LOCAL_DATE),
+                value = formatLongDate(date.format(DateTimeFormatter.ISO_LOCAL_DATE)),
                 label = stringResource(R.string.label_date),
                 onClick = { pickingDate = true },
                 modifier = Modifier.weight(1f),
             )
             PickerField(
-                value = time?.format(TIME_FORMAT) ?: "",
+                value = time?.format(localizedTime) ?: "",
                 label = stringResource(R.string.label_time),
                 placeholder = stringResource(R.string.placeholder_optional),
                 onClick = { pickingTime = true },
+                onClear = { time = null },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -411,6 +417,25 @@ fun TradeForm(
                 else -> stringResource(R.string.investments_board_lot_hint, "%,d".format(lot))
             },
         )
+
+        if (kind == TradeKinds.SELL && available > 0) {
+            AssistChip(
+                onClick = {
+                    units = unitsInput(available)
+                    if (byAmount && priceValue != null) {
+                        amount = toDecimalString(valueOf(available, priceValue))
+                    }
+                },
+                label = {
+                    Text(
+                        stringResource(
+                            if (fund) R.string.investments_redeem_all else R.string.investments_sell_all,
+                            unitsText(available),
+                        ),
+                    )
+                },
+            )
+        }
 
         if (!fund) priceInputField()
 
@@ -476,11 +501,13 @@ private fun SecurityField(
     resolve: suspend (String) -> Security?,
     /** Whether the ETF last picked could not be looked up, which the form says as the field's error. */
     onLookupFailed: (Boolean) -> Unit,
+    onClear: () -> Unit,
     onSelect: (Security) -> Unit,
 ) {
     var query by remember(selected?.symbol) { mutableStateOf(selected?.let { pickerLabel(it) } ?: "") }
     var open by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf(emptyList<EtfMatch>()) }
+    var searching by remember { mutableStateOf(false) }
     var resolving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val needle = query.trim().uppercase()
@@ -492,10 +519,16 @@ private fun SecurityField(
     // Yahoo is asked a moment after typing stops, and only for something that looks like a ticker or a name.
     LaunchedEffect(needle, selected?.symbol) {
         found = emptyList()
+        searching = false
         // Nothing to ask while an ETF just picked is being looked up: what the field shows then is its label, not a query.
         if (resolving || needle.length !in 2..60 || selected != null && query == pickerLabel(selected)) return@LaunchedEffect
         delay(300)
-        found = search(query.trim())
+        searching = true
+        try {
+            found = search(query.trim())
+        } finally {
+            searching = false
+        }
     }
     val matches = remember(needle, securities) {
         if (needle.isEmpty() || selected != null && query == pickerLabel(selected)) {
@@ -525,14 +558,25 @@ private fun SecurityField(
             label = stringResource(R.string.investments_label_security),
             singleLine = true,
             field = field,
-            hint = if (resolving) stringResource(R.string.investments_etf_looking_up) else null,
+            onClear = {
+                query = ""
+                found = emptyList()
+                open = false
+                onLookupFailed(false)
+                onClear()
+            },
+            hint = when {
+                resolving -> stringResource(R.string.investments_etf_looking_up)
+                searching -> stringResource(R.string.investments_etf_searching)
+                else -> null
+            },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable),
         )
         ExposedDropdownMenu(expanded = expanded, onDismissRequest = { open = false }) {
             matches.forEach { security ->
                 DropdownMenuItem(
-                    text = { Text(pickerLabel(security), maxLines = 1) },
+                    text = { Text(pickerLabel(security), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     onClick = {
                         onSelect(security)
                         query = pickerLabel(security)
@@ -542,7 +586,7 @@ private fun SecurityField(
             }
             remote.forEach { match ->
                 DropdownMenuItem(
-                    text = { Text(remoteLabel(match), maxLines = 1) },
+                    text = { Text(remoteLabel(match), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     onClick = {
                         resolving = true
                         query = remoteLabel(match)

@@ -1,6 +1,8 @@
 package dev.gavenda.yuuka.ui.budget
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
@@ -8,10 +10,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
+import dev.gavenda.yuuka.data.model.BudgetMode
 import dev.gavenda.yuuka.data.model.CategoryBreakdown
 import dev.gavenda.yuuka.data.model.IncomePlanMode
 import dev.gavenda.yuuka.domain.*
@@ -38,6 +44,7 @@ fun BudgetScreen(modifier: Modifier = Modifier, viewModel: BudgetViewModel = koi
 }
 
 /** The screen itself, drawn from the state it is handed — which is what lets a preview show it without a view model. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BudgetScreenContent(
     state: BudgetUiState,
@@ -87,6 +94,19 @@ internal fun BudgetScreenContent(
                 title = stringResource(R.string.destination_budget),
             ) },
     ) { padding ->
+        if (state.summary == null && state.status == ScreenStatus.Loading) {
+            Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularWavyProgressIndicator()
+            }
+            return@Scaffold
+        }
+        val errorStatus = state.status as? ScreenStatus.Error
+        if (state.summary == null && errorStatus != null) {
+            Box(modifier = Modifier.padding(padding).fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(errorStatus.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            }
+            return@Scaffold
+        }
         LazyColumn(
             modifier = Modifier.padding(padding).fillMaxSize(),
             // Nothing stands between the bar and the first card, so the list pads its own top.
@@ -99,14 +119,18 @@ internal fun BudgetScreenContent(
                 ) {
                     Column(modifier = Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            stringResource(R.string.planned_income_label).uppercase(),
+                            stringResource(R.string.planned_income_label),
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(top = 12.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
 
                         TextButton(
-                                onClick = { incomeEditing = true },
-                                modifier = Modifier.fillMaxWidth(),
+                            onClick = { incomeEditing = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             ) {
                                 Text(
                                     if (usingGross) {
@@ -114,11 +138,16 @@ internal fun BudgetScreenContent(
                                     } else {
                                         if (state.plannedIncome > 0) visibility.displayMoney(state.plannedIncome, state.currency) else stringResource(R.string.set_income)
                                     },
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = MaterialTheme.typography.headlineMediumEmphasized.copy(fontFeatureSettings = "tnum"),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Icon(
+                                    painterResource(R.drawable.edit_48px),
+                                    contentDescription = stringResource(R.string.cd_edit_planned_income),
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
+                        }
 
 
                         if (isPhp) {
@@ -161,9 +190,16 @@ internal fun BudgetScreenContent(
                                 netPayBreakdown.contributions.forEach { contribution ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(contribution.label, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            contribution.label,
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         MoneyText(contribution.amount, currency = "PHP", style = MaterialTheme.typography.bodyMedium)
                                     }
                                 }
@@ -176,9 +212,16 @@ internal fun BudgetScreenContent(
                                 state.incomeBreakdown.forEach { entry ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            entry.name,
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
                                         MoneyText(entry.actual, currency = state.currency, style = MaterialTheme.typography.bodyMedium)
                                     }
                                 }
@@ -238,19 +281,37 @@ internal fun BudgetScreenContent(
                 )
             }
 
-            if (!state.hasAnyCategories) {
+            if (state.summary != null && !state.hasAnyCategories) {
                 item { EmptyState(stringResource(R.string.budget_empty_title), YuukaMood.Stern, description = stringResource(R.string.budget_empty_description)) }
             }
 
             if (state.expenseBreakdown.isNotEmpty()) {
                 item(key = "expense") {
-                    BudgetSection(stringResource(R.string.category_kind_expense), state.expenseBreakdown, state.currency, busy, onSetBudgetAmount, onSetBudgetPercent)
+                    BudgetSection(
+                        title = stringResource(R.string.category_kind_expense),
+                        entries = state.expenseBreakdown,
+                        currency = state.currency,
+                        plannedIncome = state.plannedIncome,
+                        budgetMode = state.budgetMode,
+                        busy = busy,
+                        onSetAmount = onSetBudgetAmount,
+                        onSetPercent = onSetBudgetPercent,
+                    )
                 }
             }
 
             if (state.cashflowBreakdown.isNotEmpty()) {
                 item(key = "cashflow") {
-                    BudgetSection(stringResource(R.string.category_kind_cashflow), state.cashflowBreakdown, state.currency, busy, onSetBudgetAmount, onSetBudgetPercent)
+                    BudgetSection(
+                        title = stringResource(R.string.category_kind_cashflow),
+                        entries = state.cashflowBreakdown,
+                        currency = state.currency,
+                        plannedIncome = state.plannedIncome,
+                        budgetMode = state.budgetMode,
+                        busy = busy,
+                        onSetAmount = onSetBudgetAmount,
+                        onSetPercent = onSetBudgetPercent,
+                    )
                 }
             }
         }
@@ -288,7 +349,17 @@ private fun PlannedIncomeDialog(
     onDismiss: () -> Unit,
 ) {
     var draft by remember { mutableStateOf(initial) }
+    val form = rememberFormValidation()
     val amount = if (draft.isBlank()) 0L else parseMoney(draft)
+    val amountField = form.field(
+        "income",
+        when {
+            draft.isBlank() -> null
+            amount == null -> stringResource(R.string.error_amount_number)
+            amount < 0 -> stringResource(R.string.error_budget_negative)
+            else -> null
+        },
+    )
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
@@ -302,13 +373,14 @@ private fun PlannedIncomeDialog(
                 placeholder = if (usingGross) stringResource(R.string.placeholder_gross_income) else stringResource(R.string.placeholder_amount_decimal),
                 prefix = currencySymbol(currency),
                 enabled = !saving,
+                field = amountField,
                 onClear = { draft = "" },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             )
         },
         confirmButton = {
-            Button(
-                enabled = !saving && amount != null && amount >= 0,
+            TextButton(
+                enabled = !saving && form.valid(amountField),
                 onClick = { amount?.let { onSave(draft, it) } },
             ) {
                 if (saving) MutationLoadingIndicator() else Text(stringResource(R.string.action_save))
@@ -318,22 +390,36 @@ private fun PlannedIncomeDialog(
     )
 }
 
+private fun formatPercentLabel(percent: Double): String =
+    if (percent % 1.0 == 0.0) percent.toLong().toString() else percent.toString()
+
 /** A kind's categories as one segmented list under its heading, the way Categories draws its sections. */
 @Composable
 private fun BudgetSection(
     title: String,
     entries: List<CategoryBreakdown>,
     currency: String,
+    plannedIncome: Long,
+    budgetMode: BudgetMode,
     busy: BusyState,
     onSetAmount: suspend (String, Long) -> Unit,
     onSetPercent: suspend (String, Double) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsGroupHeader(title = title)
         Column(verticalArrangement = Arrangement.spacedBy(SegmentedGap)) {
             entries.forEachIndexed { index, entry ->
                 key(entry.categoryId) {
-                    BudgetRow(entry, positionInGroup(index, entries.lastIndex), currency, busy, onSetAmount, onSetPercent)
+                    BudgetRow(
+                        entry = entry,
+                        position = positionInGroup(index, entries.lastIndex),
+                        currency = currency,
+                        plannedIncome = plannedIncome,
+                        budgetMode = budgetMode,
+                        busy = busy,
+                        onSetAmount = onSetAmount,
+                        onSetPercent = onSetPercent,
+                    )
                 }
             }
         }
@@ -349,6 +435,8 @@ private fun BudgetRow(
     entry: CategoryBreakdown,
     position: ItemPosition,
     currency: String,
+    plannedIncome: Long,
+    budgetMode: BudgetMode,
     busy: BusyState,
     onSetAmount: suspend (String, Long) -> Unit,
     onSetPercent: suspend (String, Double) -> Unit,
@@ -372,7 +460,7 @@ private fun BudgetRow(
                     when {
                         entry.planned > 0 -> visibility.displayMoney(entry.actual, currency) + " / " +
                             visibility.displayMoney(entry.planned, currency) +
-                            (entry.plannedPercent?.let { " · $it%" } ?: "")
+                            (entry.plannedPercent?.let { " · ${formatPercentLabel(it)}%" } ?: "")
                         entry.actual > 0 -> visibility.displayMoney(entry.actual, currency)
                         else -> stringResource(R.string.set_a_budget)
                     },
@@ -395,6 +483,8 @@ private fun BudgetRow(
         BudgetDialog(
             entry = entry,
             currency = currency,
+            plannedIncome = plannedIncome,
+            budgetMode = budgetMode,
             saving = busy.isBusy(entry.categoryId),
             onSave = { save -> busy.run(entry.categoryId, snackbarHostState, onSuccess = { editing = false }, action = save) },
             onSetAmount = onSetAmount,
@@ -409,6 +499,8 @@ private fun BudgetRow(
 private fun BudgetDialog(
     entry: CategoryBreakdown,
     currency: String,
+    plannedIncome: Long,
+    budgetMode: BudgetMode,
     saving: Boolean,
     /** Runs the save, closing the dialog once it has gone through; it stays open, spinning, until then. */
     onSave: (suspend () -> Unit) -> Unit,
@@ -418,26 +510,40 @@ private fun BudgetDialog(
 ) {
     var mode by remember { mutableStateOf(if (entry.plannedPercent != null) "percent" else "amount") }
     var draft by remember {
-        mutableStateOf(if (entry.plannedPercent != null) entry.plannedPercent.toString() else if (entry.planned > 0) toDecimalString(entry.planned) else "")
+        mutableStateOf(if (entry.plannedPercent != null) formatPercentLabel(entry.plannedPercent) else if (entry.planned > 0) toDecimalString(entry.planned) else "")
     }
     val form = remember { FormValidation() }
 
     // Empty clears the plan, which is a change like any other; anything else has to be a share, or an amount that is not negative.
     val plannedAmount = if (mode == "amount") parseMoney(draft) else null
+    val parsedPercent = if (mode == "percent") parsePercent(draft) else null
     val plannedProblem = when {
         draft.isBlank() -> null
-        mode == "percent" -> if (parsePercent(draft) == null) stringResource(R.string.percent_range_hint) else null
+        mode == "percent" -> if (parsedPercent == null) stringResource(R.string.percent_range_hint) else null
         plannedAmount == null -> stringResource(R.string.error_budget_number)
         plannedAmount < 0 -> stringResource(R.string.error_budget_negative)
         else -> null
     }
     val plannedField = form.field("planned", plannedProblem)
+    val percentHint = when {
+        mode != "percent" -> null
+        plannedIncome <= 0 -> stringResource(R.string.budget_percent_needs_income)
+        parsedPercent != null && draft.isNotBlank() -> stringResource(
+            R.string.budget_percent_preview,
+            formatPercentLabel(parsedPercent),
+            formatMoney(Math.round(plannedIncome * parsedPercent / 100.0), currency),
+        )
+        else -> null
+    }
 
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(entry.name) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 val modes = listOf("amount" to currency, "percent" to "%")
                 ConnectedButtonGroup(
                     options = modes,
@@ -456,17 +562,23 @@ private fun BudgetDialog(
                     // M3's focus/empty-driven fade animation doesn't get stuck after the slot is
                     // added and removed across mode switches (it should only ever be added once).
                     prefix = if (mode == "amount") currencySymbol(currency) else "",
+                    hint = percentHint,
                     enabled = !saving,
                     field = plannedField,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
+                Text(
+                    stringResource(if (budgetMode == BudgetMode.fixed) R.string.budget_mode_fixed_hint else R.string.budget_mode_monthly_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
         confirmButton = {
-            Button(
+            TextButton(
                 enabled = !saving && form.valid(plannedField),
                 onClick = {
-                    val percent = if (mode == "percent") parsePercent(draft) else null
+                    val percent = parsedPercent
                     val amount = if (draft.isBlank()) 0L else plannedAmount
                     onSave {
                         when {
@@ -485,20 +597,26 @@ private fun BudgetDialog(
 
 @Composable
 private fun BudgetProgressRing(percent: Int, color: Color, modifier: Modifier = Modifier) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    val progress = (percent / 100f).coerceIn(0f, 1f)
+    Box(modifier = modifier.sizeIn(minWidth = 52.dp, minHeight = 52.dp), contentAlignment = Alignment.Center) {
         CircularWavyProgressIndicator(
-            progress = { percent / 100f },
+            progress = { progress },
             color = color,
-            amplitude =  { progress ->
+            modifier = Modifier.size(52.dp),
+            amplitude = { p ->
                 // Sets the amplitude 0 when completed.
-                if (progress >= 1) {
-                    0f
-                } else {
-                    1f
-                }
-            }
+                if (p >= 1f) 0f else 1f
+            },
         )
-        Text("$percent%", style = MaterialTheme.typography.labelSmall)
+        Text(
+            "$percent%",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum",
+                fontSize = if (percent >= 100) 10.sp else MaterialTheme.typography.labelSmall.fontSize,
+            ),
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

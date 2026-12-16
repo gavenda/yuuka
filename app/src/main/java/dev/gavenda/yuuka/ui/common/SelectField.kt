@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -55,6 +57,7 @@ fun <T> SelectField(
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
 
+    val disabledAlpha = if (enabled) 1f else 0.38f
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -64,10 +67,12 @@ fun <T> SelectField(
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = disabledAlpha),
         )
         Text(
             value.ifBlank { " " },
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = disabledAlpha),
         )
     }
 
@@ -76,12 +81,13 @@ fun <T> SelectField(
             onDismissRequest = { open = false },
             title = { Text(label) },
             text = {
-                LazyColumn {
+                LazyColumn(modifier = Modifier.selectableGroup()) {
                     items(options) { option ->
                         val isSelected = option.value == selected
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .selectable(
                                     selected = isSelected,
                                     onClick = {

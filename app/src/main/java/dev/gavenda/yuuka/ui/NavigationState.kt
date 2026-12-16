@@ -1,12 +1,7 @@
 package dev.gavenda.yuuka.ui
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSerializable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -16,8 +11,6 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.runtime.serialization.NavKeySerializer
-import androidx.savedstate.compose.serialization.serializers.MutableStateSerializer
 
 /**
  * Create a navigation state that persists config changes and process death.
@@ -27,46 +20,39 @@ fun rememberNavigationState(
     startRoute: NavKey,
     topLevelRoutes: Set<NavKey>,
 ): NavigationState {
-    val topLevelRoute = rememberSerializable(
-        startRoute, topLevelRoutes,
-        serializer = MutableStateSerializer(NavKeySerializer()),
-    ) {
-        mutableStateOf(startRoute)
-    }
-
+    val topLevelBackStack = rememberNavBackStack(startRoute)
     val backStacks = topLevelRoutes.associateWith { key -> rememberNavBackStack(key) }
 
-    return remember(startRoute, topLevelRoutes) {
+    return remember(startRoute, topLevelRoutes, topLevelBackStack, backStacks) {
         NavigationState(
             startRoute = startRoute,
-            topLevelRoute = topLevelRoute,
+            topLevelBackStack = topLevelBackStack,
             backStacks = backStacks,
         )
     }
 }
 
 /**
- * State holder for navigation state: a back stack for each top-level route, so each one keeps its own
- * history while another is on show.
+ * State holder for navigation state: a back stack for each top-level route (so each keeps its own
+ * detail history while another is on show) plus [topLevelBackStack], which records the order top-level
+ * routes were visited so Back returns to the previous screen before finally reaching [startRoute].
  *
  * @param startRoute the start route. The user exits the app through this route.
- * @param topLevelRoute the current top-level route
+ * @param topLevelBackStack visited top-level routes in order, always rooted at [startRoute]
  * @param backStacks the back stacks for each top-level route
  */
 class NavigationState(
     val startRoute: NavKey,
-    topLevelRoute: MutableState<NavKey>,
+    val topLevelBackStack: NavBackStack<NavKey>,
     val backStacks: Map<NavKey, NavBackStack<NavKey>>,
 ) {
-    var topLevelRoute: NavKey by topLevelRoute
+    /** The active top-level route. */
+    val topLevelRoute: NavKey
+        get() = topLevelBackStack.lastOrNull() ?: startRoute
 
-    /** The start route's stack, with the current one on top of it: back always ends on the start route. */
+    /** Visited top-level stacks in order, rooted at [startRoute] so predictive back previews the true previous screen. */
     val stacksInUse: List<NavKey>
-        get() = if (topLevelRoute == startRoute) {
-            listOf(startRoute)
-        } else {
-            listOf(startRoute, topLevelRoute)
-        }
+        get() = if (topLevelBackStack.isEmpty()) listOf(startRoute) else topLevelBackStack.toList()
 
     /** The screen on show: the top of the current top-level route's stack. */
     val currentRoute: NavKey?
