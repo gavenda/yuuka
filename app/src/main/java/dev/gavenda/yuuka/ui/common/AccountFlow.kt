@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 
@@ -26,7 +27,12 @@ fun AccountFlow(
     val iconSize = with(LocalDensity.current) { style.fontSize.toDp() } + 4.dp
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(from, style = style)
-        Icon(painterResource(R.drawable.arrow_right_alt_48px), contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(iconSize))
+        Icon(
+            painterResource(R.drawable.arrow_right_alt_48px),
+            contentDescription = stringResource(R.string.cd_to),
+            tint = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.size(iconSize),
+        )
         Text(to, style = style)
     }
 }

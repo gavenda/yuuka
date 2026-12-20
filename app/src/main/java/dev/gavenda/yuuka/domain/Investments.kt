@@ -306,13 +306,13 @@ data class Holding(
     val units: Long get() = position.units
     val costBasis: Long get() = position.costBasis
     /** What a share or unit cost on average, buy fees included. */
-    val avgCostE4: Long get() = averagePriceE4(costBasis, units)
-    val marketValue: Long get() = valueOf(units, priceE4)
-    val unrealised: Long get() = marketValue - costBasis
+    val avgCostE4: Long = averagePriceE4(position.costBasis, position.units)
+    val marketValue: Long = valueOf(position.units, priceE4)
+    val unrealised: Long = marketValue - position.costBasis
 
     /** The close before the latest, worked back from the day's move. */
-    val previousCloseE4: Long get() = changeBp?.let { (priceE4 * 10_000.0 / (10_000 + it)).roundToLong() } ?: priceE4
-    val dayChange: Long get() = marketValue - valueOf(units, previousCloseE4)
+    val previousCloseE4: Long = changeBp?.let { (priceE4 * 10_000.0 / (10_000 + it)).roundToLong() } ?: priceE4
+    val dayChange: Long = marketValue - valueOf(position.units, previousCloseE4)
 }
 
 /**

@@ -102,7 +102,7 @@ interface CategoryDao {
     suspend fun childrenOf(parentId: String): List<CategoryEntity>
 
     /** Deleting a category never destroys history: the transactions that wore it fall back to uncategorised. */
-    @Query("UPDATE transactions SET categoryId = NULL, categoryName = NULL, categoryColor = NULL WHERE categoryId = :id")
+    @Query("UPDATE transactions SET categoryId = NULL WHERE categoryId = :id")
     suspend fun uncategorise(id: String)
 
     @Query("DELETE FROM categories WHERE id = :id")
@@ -161,30 +161,6 @@ interface TagDao {
     suspend fun replaceAll(tags: List<TagEntity>) {
         clear()
         insertAll(tags)
-    }
-}
-
-@Dao
-interface TransferDao {
-    @Query("SELECT * FROM transfers")
-    suspend fun all(): List<TransferEntity>
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertAll(transfers: List<TransferEntity>)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsert(transfer: TransferEntity)
-
-    @Query("DELETE FROM transfers WHERE id = :id")
-    suspend fun deleteById(id: String)
-
-    @Query("DELETE FROM transfers")
-    suspend fun clear()
-
-    @Transaction
-    suspend fun replaceAll(transfers: List<TransferEntity>) {
-        clear()
-        insertAll(transfers)
     }
 }
 

@@ -1,18 +1,11 @@
 package dev.gavenda.yuuka.ui.settings
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
@@ -21,15 +14,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.annotation.DrawableRes
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
@@ -37,33 +26,19 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.BuildConfig
 import dev.gavenda.yuuka.R
-import dev.gavenda.yuuka.data.model.BudgetMode
-import dev.gavenda.yuuka.data.remote.ApiError
+import dev.gavenda.yuuka.domain.AppPreferences
 import dev.gavenda.yuuka.domain.ThemeMode
-import dev.gavenda.yuuka.domain.ThemePreference
+import dev.gavenda.yuuka.domain.TimeFormatMode
+import dev.gavenda.yuuka.domain.TimePickerInputMode
 import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.isYuukaBirthday
-import dev.gavenda.yuuka.ui.common.ConnectedButtonGroup
-import dev.gavenda.yuuka.ui.common.DetailTopBar
-import dev.gavenda.yuuka.ui.common.FullScreenDialog
-import dev.gavenda.yuuka.ui.common.ItemPosition
-import dev.gavenda.yuuka.ui.common.LocalSnackbarHostState
-import dev.gavenda.yuuka.ui.common.SelectionDialog
-import dev.gavenda.yuuka.ui.common.SpeechBubble
-import dev.gavenda.yuuka.ui.common.YuukaMood
-import dev.gavenda.yuuka.ui.common.YuukaPortrait
-import dev.gavenda.yuuka.ui.common.YuukaSwitch
-import dev.gavenda.yuuka.ui.common.GroupedItem
-import dev.gavenda.yuuka.ui.common.SegmentedGap
-import dev.gavenda.yuuka.ui.common.pillTextFieldColors
-import dev.gavenda.yuuka.ui.common.positionInGroup
+import dev.gavenda.yuuka.ui.common.*
+import dev.gavenda.yuuka.update.AppUpdater
+import dev.gavenda.yuuka.update.UpdateCheckResult
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import java.util.*
-import kotlin.text.contains
-import dev.gavenda.yuuka.ui.common.PreviewData
-import dev.gavenda.yuuka.ui.common.ScreenPreview
 import androidx.compose.ui.tooling.preview.Preview
 
 
@@ -74,15 +49,17 @@ private val COMMON_CURRENCIES = listOf("PHP", "USD", "EUR", "JPY", "GBP", "CNY",
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = koinViewModel(),
-    themePreference: ThemePreference = koinInject(),
+    preferences: AppPreferences = koinInject(),
+    updater: AppUpdater = koinInject(),
     onOpenAccountTypes: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     SettingsScreenContent(
         state = state,
         modifier = modifier,
-        themePreference = themePreference,
+        preferences = preferences,
         onSave = viewModel::save,
+        onCheckUpdates = updater::checkNow,
         onOpenAccountTypes = onOpenAccountTypes,
     )
 }
@@ -92,45 +69,41 @@ fun SettingsScreen(
 internal fun SettingsScreenContent(
     state: SettingsUiState,
     modifier: Modifier = Modifier,
-    themePreference: ThemePreference = koinInject(),
-    onSave: suspend (displayCurrency: String, budgetMode: BudgetMode, defaultAccountId: String?) -> Unit = { _, _, _ -> },
+    preferences: AppPreferences = koinInject(),
+    onSave: suspend (displayCurrency: String, defaultAccountId: String?) -> Unit = { _, _ -> },
+    onCheckUpdates: (suspend () -> UpdateCheckResult)? = null,
     onOpenAccountTypes: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = LocalSnackbarHostState.current
 
-    val themeMode by themePreference.themeMode.collectAsStateWithLifecycle()
+    val themeMode by preferences.themeMode.collectAsStateWithLifecycle()
+    val timeFormatMode by preferences.timeFormatMode.collectAsStateWithLifecycle()
+    val timePickerInputMode by preferences.timePickerInputMode.collectAsStateWithLifecycle()
 
     val currencies = remember {
-        Currency.getAvailableCurrencies().toList()
+        Currency.getAvailableCurrencies().sortedBy { it.currencyCode }
     }
 
-    var currencyDraft by remember { mutableStateOf(state.displayCurrency) }
-    var budgetModeDraft by remember { mutableStateOf(state.budgetMode) }
-    var defaultAccountDraft by remember { mutableStateOf(state.defaultAccountId) }
-    var isAccountSheetOpen by remember { mutableStateOf(false) }
-    var isCurrencySheetOpen by remember { mutableStateOf(false) }
+    var currencyDraft by rememberSaveable { mutableStateOf(state.displayCurrency) }
+    var defaultAccountDraft by rememberSaveable { mutableStateOf(state.defaultAccountId) }
+    var isAccountSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isCurrencySheetOpen by rememberSaveable { mutableStateOf(false) }
     val currencyFieldState = rememberTextFieldState("")
 
-    val couldNotSaveSettingMessage = stringResource(R.string.could_not_save_setting)
+    val displayCurrencyUpdatedMessage = stringResource(R.string.display_currency_updated)
     val firstActiveAccountLabel = stringResource(R.string.first_active_account)
 
-    LaunchedEffect(state.displayCurrency, state.budgetMode, state.defaultAccountId) {
+    LaunchedEffect(state.displayCurrency, state.defaultAccountId) {
         currencyDraft = state.displayCurrency
-        budgetModeDraft = state.budgetMode
         defaultAccountDraft = state.defaultAccountId
     }
 
-    // Every choice here is made from a list, so there is nothing to get wrong and nothing to confirm:
-    // a pick is written as it is made, the way the theme switches always behaved. The write is local
-    // first and cannot fail for want of a network, so only a rejection has anything to say.
-    val persist: (String, BudgetMode, String?) -> Unit = { currency, budgetMode, defaultAccountId ->
+    // Every choice here is written local-first to Room and queued to Firestore immediately.
+    val persist: (String, String?, String?) -> Unit = { currency, defaultAccountId, successMessage ->
         scope.launch {
-            try {
-                onSave(currency, budgetMode, defaultAccountId)
-            } catch (e: ApiError) {
-                snackbarHostState.showSnackbar(e.message ?: couldNotSaveSettingMessage)
-            }
+            onSave(currency, defaultAccountId)
+            if (successMessage != null) snackbarHostState.showSnackbar(successMessage)
         }
     }
 
@@ -190,7 +163,7 @@ internal fun SettingsScreenContent(
                         subtitle = stringResource(R.string.settings_display_mode_subtitle),
                         options = ThemeMode.entries,
                         selectedOption = themeMode,
-                        onOptionSelected = { themePreference.setThemeMode(it) },
+                        onOptionSelected = { preferences.setThemeMode(it) },
                         labelProvider = {
                             stringResource(
                                 when (it) {
@@ -200,7 +173,6 @@ internal fun SettingsScreenContent(
                                 },
                             )
                         },
-                        // Following the system is the icon alone; light and dark say so beside theirs.
                         optionIcon = {
                             when (it) {
                                 ThemeMode.system -> R.drawable.brightness_auto_48px
@@ -208,40 +180,47 @@ internal fun SettingsScreenContent(
                                 ThemeMode.dark -> R.drawable.dark_mode_48px
                             }
                         },
-                        iconOnly = setOf(ThemeMode.system),
-                        position = ItemPosition.Single
+                        position = ItemPosition.Top,
                     )
-                }
-            }
-
-            // Section 3: Budgeting
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SettingsGroupHeader(title = stringResource(R.string.settings_section_budgeting))
-                SettingsGroupContainer {
                     ExpressiveButtonGroupSettingItem(
-                        icon = R.drawable.note_alt_48px,
-                        title = stringResource(R.string.settings_budget_mode_title),
-                        subtitle = stringResource(R.string.settings_budget_mode_subtitle),
-                        options = BudgetMode.entries,
-                        selectedOption = budgetModeDraft,
-                        onOptionSelected = {
-                            budgetModeDraft = it
-                            persist(currencyDraft, it, defaultAccountDraft)
+                        icon = R.drawable.schedule_48px,
+                        title = stringResource(R.string.settings_time_format_title),
+                        subtitle = stringResource(R.string.settings_time_format_subtitle),
+                        options = TimeFormatMode.entries,
+                        selectedOption = timeFormatMode,
+                        onOptionSelected = { preferences.setTimeFormatMode(it) },
+                        labelProvider = {
+                            stringResource(
+                                when (it) {
+                                    TimeFormatMode.system -> R.string.time_format_system
+                                    TimeFormatMode.h12 -> R.string.time_format_12h
+                                    TimeFormatMode.h24 -> R.string.time_format_24h
+                                },
+                            )
                         },
-                        labelProvider = { stringResource(if (it == BudgetMode.fixed) R.string.label_fixed else R.string.budget_mode_monthly) },
-                        // A fixed plan holds for every month, ticked off once; a monthly one is set month by month.
+                        position = ItemPosition.Middle,
+                    )
+                    ExpressiveButtonGroupSettingItem(
+                        icon = R.drawable.keyboard_48px,
+                        title = stringResource(R.string.settings_time_picker_input_title),
+                        subtitle = stringResource(R.string.settings_time_picker_input_subtitle),
+                        options = TimePickerInputMode.entries,
+                        selectedOption = timePickerInputMode,
+                        onOptionSelected = { preferences.setTimePickerInputMode(it) },
+                        labelProvider = {
+                            stringResource(
+                                if (it == TimePickerInputMode.scroll) R.string.time_picker_scroll else R.string.time_picker_keyboard,
+                            )
+                        },
                         optionIcon = {
-                            when (it) {
-                                BudgetMode.fixed -> R.drawable.calendar_check_48px
-                                BudgetMode.monthly -> R.drawable.calendar_month_48px
-                            }
+                            if (it == TimePickerInputMode.scroll) R.drawable.schedule_48px else R.drawable.keyboard_48px
                         },
-                        position = ItemPosition.Single
+                        position = ItemPosition.Bottom,
                     )
                 }
             }
 
-            // Section 4: Accounts. A list to manage rather than a value to pick, so it is a screen of its own.
+            // Section 3: Accounts. A list to manage rather than a value to pick, so it is a screen of its own.
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsGroupHeader(title = stringResource(R.string.settings_section_accounts))
                 SettingsGroupContainer {
@@ -271,7 +250,7 @@ internal fun SettingsScreenContent(
                 }
             }
 
-            // Section 5: Transactions
+            // Section 4: Transactions
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsGroupHeader(title = stringResource(R.string.settings_section_transactions))
                 SettingsGroupContainer {
@@ -302,7 +281,32 @@ internal fun SettingsScreenContent(
                 }
             }
 
-            About(birthday = remember { isYuukaBirthday() })
+            val upToDateMessage = stringResource(R.string.update_up_to_date)
+            val checkFailedMessage = stringResource(R.string.update_check_failed)
+            var checkingUpdates by remember { mutableStateOf(false) }
+            About(
+                birthday = remember { isYuukaBirthday() },
+                checkingUpdates = checkingUpdates,
+                onCheckUpdates = onCheckUpdates?.let { check ->
+                    {
+                        if (!checkingUpdates) {
+                            scope.launch {
+                                checkingUpdates = true
+                                val result = try {
+                                    check()
+                                } finally {
+                                    checkingUpdates = false
+                                }
+                                when (result) {
+                                    UpdateCheckResult.UP_TO_DATE -> snackbarHostState.showSnackbar(upToDateMessage)
+                                    UpdateCheckResult.FAILED -> snackbarHostState.showSnackbar(checkFailedMessage)
+                                    UpdateCheckResult.UPDATE_AVAILABLE -> Unit
+                                }
+                            }
+                        }
+                    }
+                },
+            )
         }
     }
 
@@ -315,22 +319,25 @@ internal fun SettingsScreenContent(
         }
         val searchFocus = remember { FocusRequester() }
         // Tapping a row only marks it. Changing the currency relabels every figure in the app, so it waits for Save.
-        var pickedCurrency by remember { mutableStateOf(currencyDraft) }
+        var pickedCurrency by rememberSaveable { mutableStateOf(currencyDraft) }
 
         FullScreenDialog(
             title = stringResource(R.string.display_currency),
             onDismiss = closeCurrencySheet,
             onSave = {
                 currencyDraft = pickedCurrency
-                persist(pickedCurrency, budgetModeDraft, defaultAccountDraft)
+                persist(pickedCurrency, defaultAccountDraft, displayCurrencyUpdatedMessage)
                 closeCurrencySheet()
             },
             saveEnabled = pickedCurrency != currencyDraft,
-            // Settings may already have Account types beside it, so this stays a dialog wherever it opens.
-            beside = false,
             dirty = pickedCurrency != currencyDraft,
             scrollable = false,
         ) {
+            Text(
+                stringResource(R.string.display_currency_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             // Asked for from inside the dialog: the field is only there to take the focus once the host has drawn it.
             LaunchedEffect(Unit) { searchFocus.requestFocus() }
             TextField(
@@ -405,7 +412,7 @@ internal fun SettingsScreenContent(
                     onClick = {
                         defaultAccountDraft = null
                         isAccountSheetOpen = false
-                        persist(currencyDraft, budgetModeDraft, null)
+                        persist(currencyDraft, null, null)
                     },
                 )
             }
@@ -419,7 +426,7 @@ internal fun SettingsScreenContent(
                     onClick = {
                         defaultAccountDraft = account.id
                         isAccountSheetOpen = false
-                        persist(currencyDraft, budgetModeDraft, account.id)
+                        persist(currencyDraft, account.id, null)
                     },
                 )
             }
@@ -428,323 +435,17 @@ internal fun SettingsScreenContent(
 
 }
 
-@Composable
-fun SettingsGroupHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier
-            .padding(start = 8.dp)
-            .semantics { heading() },
-    )
-}
-
-@Composable
-fun SettingsGroupContainer(content: @Composable ColumnScope.() -> Unit) {
-    // A segmented list: each row paints itself in its place in the group (`GroupedItem`), a gap apart.
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(SegmentedGap), content = content)
-}
-
-@Composable
-fun <T> ExpressiveButtonGroupSettingItem(
-    @DrawableRes icon: Int,
-    title: String,
-    subtitle: String,
-    options: List<T>,
-    selectedOption: T,
-    onOptionSelected: (T) -> Unit,
-    labelProvider: @Composable (T) -> String,
-    optionIcon: ((T) -> Int)? = null,
-    iconOnly: Set<T> = emptySet(),
-    position: ItemPosition
-) {
-    // Outer setting block layout structured uniformly with other rows
-    SettingItemRow(position = position, onClick = {}, enabled = false) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
-            ) {
-                SettingIconAndText(icon, title, subtitle)
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // The Material 3 Expressive connected button group, as every other one-of-several choice in
-            // the app draws it — segmented buttons are deprecated in its favour.
-            ConnectedButtonGroup(
-                options = options,
-                selected = selectedOption,
-                onSelect = onOptionSelected,
-                label = { labelProvider(it) },
-                icon = optionIcon,
-                iconOnly = iconOnly,
-            )
-        }
-    }
-}
-
-@Composable
-fun ExpressiveSwitchSettingItem(
-    @DrawableRes icon: Int,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    position: ItemPosition
-) {
-    GroupedItem(position = position, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-                .padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            SettingIconAndText(icon, title, subtitle)
-            Spacer(modifier = Modifier.width(16.dp))
-            YuukaSwitch(
-                checked = checked,
-                onCheckedChange = null,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RowScope.SettingIconAndText(@DrawableRes icon: Int, title: String, subtitle: String) {
-    Icon(
-        painter = painterResource(icon),
-        contentDescription = null,
-        modifier = Modifier.size(24.dp),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(modifier = Modifier.width(16.dp))
-    Column(modifier = Modifier.weight(1f)) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun SettingItemRow(
-    position: ItemPosition, onClick: () -> Unit, enabled: Boolean = true, content: @Composable RowScope.() -> Unit
-) {
-    GroupedItem(position = position, modifier = Modifier.fillMaxWidth(), onClick = if (enabled) onClick else null) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content
-        )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun ExpressiveModalSelectionItem(
-    @DrawableRes icon: Int,
-    title: String,
-    subtitle: String? = null,
-    isSelected: Boolean,
-    position: ItemPosition,
-    onClick: () -> Unit,
-    multiSelect: Boolean = false,
-) {
-    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
-    val topRadius by animateDpAsState(
-        targetValue = when {
-            isSelected -> 20.dp
-            position == ItemPosition.Top || position == ItemPosition.Single -> 16.dp
-            else -> 4.dp
-        },
-        animationSpec = spatial,
-        label = "selectionTopRadius",
-    )
-    val bottomRadius by animateDpAsState(
-        targetValue = when {
-            isSelected -> 20.dp
-            position == ItemPosition.Bottom || position == ItemPosition.Single -> 16.dp
-            else -> 4.dp
-        },
-        animationSpec = spatial,
-        label = "selectionBottomRadius",
-    )
-    val itemShape = RoundedCornerShape(
-        topStart = topRadius,
-        topEnd = topRadius,
-        bottomStart = bottomRadius,
-        bottomEnd = bottomRadius,
-    )
-
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "BgAnim",
-    )
-    val contentColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-    val supportingColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-
-    val interactionModifier = if (multiSelect) {
-        Modifier.toggleable(value = isSelected, role = Role.Checkbox, onValueChange = { onClick() })
-    } else {
-        Modifier.selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(itemShape)
-            .background(containerColor)
-            .then(interactionModifier)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = if (isSelected) contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.width(16.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = contentColor,
-            )
-            if (subtitle != null) Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = supportingColor,
-            )
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        if (multiSelect) {
-            Checkbox(checked = isSelected, onCheckedChange = null)
-        } else if (isSelected) {
-            Box(
-                modifier = Modifier.size(20.dp).background(MaterialTheme.colorScheme.onSecondaryContainer, shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.check_48px),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.secondaryContainer,
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-fun ExpressiveCurrencyItemRow(
-    currency: Currency, isSelected: Boolean, position: ItemPosition, onClick: () -> Unit
-) {
-    val spatial = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.Dp>()
-    val topRadius by animateDpAsState(
-        targetValue = when {
-            isSelected -> 20.dp
-            position == ItemPosition.Top || position == ItemPosition.Single -> 16.dp
-            else -> 4.dp
-        },
-        animationSpec = spatial,
-        label = "currencyTopRadius",
-    )
-    val bottomRadius by animateDpAsState(
-        targetValue = when {
-            isSelected -> 20.dp
-            position == ItemPosition.Bottom || position == ItemPosition.Single -> 16.dp
-            else -> 4.dp
-        },
-        animationSpec = spatial,
-        label = "currencyBottomRadius",
-    )
-    val itemShape = RoundedCornerShape(
-        topStart = topRadius,
-        topEnd = topRadius,
-        bottomStart = bottomRadius,
-        bottomEnd = bottomRadius,
-    )
-
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "BgAnim",
-    )
-    val contentColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-    val supportingColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
-    val badgeBgColor = if (isSelected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
-    val badgeContentColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.onSurface
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(itemShape)
-            .background(containerColor)
-            .selectable(selected = isSelected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // High-emphasis circular badge representing currency character
-        Box(
-            modifier = Modifier.size(40.dp).background(color = badgeBgColor, shape = CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = currency.symbol,
-                style = if (currency.symbol.length <= 2) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelMedium,
-                color = badgeContentColor,
-                maxLines = 1,
-                softWrap = false,
-            )
-        }
-
-        Spacer(modifier = Modifier.width(16.dp))
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = currency.currencyCode,
-                style = MaterialTheme.typography.bodyLarge,
-                color = contentColor,
-            )
-            Text(
-                text = currency.displayName,
-                style = MaterialTheme.typography.bodyMedium,
-                color = supportingColor,
-            )
-        }
-        if (isSelected) {
-            Spacer(modifier = Modifier.width(12.dp))
-            Box(
-                modifier = Modifier.size(20.dp).background(MaterialTheme.colorScheme.onSecondaryContainer, shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painterResource(R.drawable.check_48px),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = badgeContentColor,
-                )
-            }
-        }
-    }
-}
-
 /**
  * Yuuka saying what she is here for, over the app's name and version, then who she is and who drew her. On her
  * birthday she says so instead. It ends the screen and is no setting, so it has no card and no heading. Mirrors
  * the foot of `SettingsView.vue`.
  */
 @Composable
-private fun About(birthday: Boolean) {
+private fun About(
+    birthday: Boolean,
+    checkingUpdates: Boolean = false,
+    onCheckUpdates: (() -> Unit)? = null,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -765,6 +466,15 @@ private fun About(birthday: Boolean) {
             }
         }
         Text(stringResource(R.string.about_version, BuildConfig.VERSION_NAME), style = MaterialTheme.typography.titleMedium)
+        if (onCheckUpdates != null) {
+            TextButton(onClick = onCheckUpdates, enabled = !checkingUpdates) {
+                if (checkingUpdates) {
+                    MutationLoadingIndicator()
+                } else {
+                    Text(stringResource(R.string.action_check_updates))
+                }
+            }
+        }
         // Two plain lines in the third person, as they are about her and not from her. The credit is the
         // quieter of the two.
         val name = stringResource(R.string.character_name)

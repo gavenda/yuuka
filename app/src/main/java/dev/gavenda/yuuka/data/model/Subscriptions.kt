@@ -1,9 +1,6 @@
 package dev.gavenda.yuuka.data.model
 
-import kotlinx.serialization.Serializable
-
-/** A monthly charge (or credit) the Worker posts as an ordinary transaction at 00:00 UTC. */
-@Serializable
+/** A monthly charge (or credit) posted automatically as an ordinary transaction at 00:00 UTC. */
 data class Subscription(
     val id: String,
     val accountId: String,

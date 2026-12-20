@@ -8,31 +8,46 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
-import dev.gavenda.yuuka.data.model.BudgetMode
 import dev.gavenda.yuuka.data.model.CategoryBreakdown
 import dev.gavenda.yuuka.data.model.IncomePlanMode
 import dev.gavenda.yuuka.domain.*
 import dev.gavenda.yuuka.ui.common.*
-import dev.gavenda.yuuka.ui.settings.SettingsGroupHeader
+import dev.gavenda.yuuka.ui.common.SettingsGroupHeader
 import kotlin.math.roundToInt
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.ui.graphics.Color
 import dev.gavenda.yuuka.data.model.CategoryKind
 import androidx.compose.ui.tooling.preview.Preview
 
 @Composable
-fun BudgetScreen(modifier: Modifier = Modifier, viewModel: BudgetViewModel = koinViewModel()) {
+fun BudgetScreen(
+    modifier: Modifier = Modifier,
+    initialMonth: String? = null,
+    onConsumedInitialMonth: () -> Unit = {},
+    viewModel: BudgetViewModel = koinViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(initialMonth) {
+        if (initialMonth != null) {
+            viewModel.setMonth(initialMonth)
+            onConsumedInitialMonth()
+        }
+    }
     BudgetScreenContent(
         state = state,
         modifier = modifier,
@@ -56,12 +71,13 @@ internal fun BudgetScreenContent(
 ) {
     val busy = rememberBusyState()
     val snackbarHostState = LocalSnackbarHostState.current
-    val visibility = koinInject<AmountVisibility>()
     val isPhp = state.currency == "PHP"
+    val plannedIncomeSavedMessage = stringResource(R.string.budget_income_saved)
 
-    var incomeEditing by remember { mutableStateOf(false) }
-    var incomeMode by remember { mutableStateOf(IncomePlanMode.gross) }
-    var incomeDraft by remember { mutableStateOf("") }
+    var incomeEditing by rememberSaveable { mutableStateOf(false) }
+    var incomeMode by rememberSaveable { mutableStateOf(state.plannedIncomeMode) }
+    var incomeDraft by rememberSaveable { mutableStateOf("") }
+    var syncedIncomeKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     /** What the closed field should read for [mode], from what is saved. */
     fun savedDraftFor(mode: IncomePlanMode): String =
@@ -71,14 +87,18 @@ internal fun BudgetScreenContent(
             if (state.plannedIncome > 0) toDecimalString(state.plannedIncome) else ""
         }
 
-    LaunchedEffect(state.summary) {
-        incomeMode = state.plannedIncomeMode
-        incomeDraft = savedDraftFor(incomeMode)
+    val currentIncomeKey = state.summary?.let { "${state.plannedIncomeMode}:${state.plannedIncome}:${state.plannedIncomeGrossAmount}:$isPhp" }
+    LaunchedEffect(currentIncomeKey) {
+        if (currentIncomeKey != null && currentIncomeKey != syncedIncomeKey) {
+            incomeMode = state.plannedIncomeMode
+            incomeDraft = savedDraftFor(state.plannedIncomeMode)
+            syncedIncomeKey = currentIncomeKey
+        }
     }
 
     val usingGross = isPhp && incomeMode == IncomePlanMode.gross
     val grossDraft = if (incomeDraft.isBlank()) 0L else (parseMoney(incomeDraft) ?: 0L).coerceAtLeast(0)
-    val netPayBreakdown = if (usingGross) computeNetPay(grossDraft) else null
+    val netPayBreakdown = if (usingGross && grossDraft > 0L) computeNetPay(grossDraft) else null
 
     // Scrolling down gives the page the bar's height back; the first scroll up returns it.
     val scrollBehavior = TopAppBarDefaults.enterAlwaysScrollBehavior(rememberTopAppBarState())
@@ -94,16 +114,9 @@ internal fun BudgetScreenContent(
                 title = stringResource(R.string.destination_budget),
             ) },
     ) { padding ->
-        if (state.summary == null && state.status == ScreenStatus.Loading) {
+        if (state.summary == null) {
             Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularWavyProgressIndicator()
-            }
-            return@Scaffold
-        }
-        val errorStatus = state.status as? ScreenStatus.Error
-        if (state.summary == null && errorStatus != null) {
-            Box(modifier = Modifier.padding(padding).fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(errorStatus.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
             return@Scaffold
         }
@@ -134,9 +147,9 @@ internal fun BudgetScreenContent(
                             ) {
                                 Text(
                                     if (usingGross) {
-                                        if (grossDraft > 0) visibility.displayMoney(grossDraft, "PHP") else stringResource(R.string.set_gross_income)
+                                        if (grossDraft > 0) displayMoney(grossDraft, "PHP") else stringResource(R.string.set_gross_income)
                                     } else {
-                                        if (state.plannedIncome > 0) visibility.displayMoney(state.plannedIncome, state.currency) else stringResource(R.string.set_income)
+                                        if (state.plannedIncome > 0) displayMoney(state.plannedIncome, state.currency) else stringResource(R.string.set_income)
                                     },
                                     style = MaterialTheme.typography.headlineMediumEmphasized.copy(fontFeatureSettings = "tnum"),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -154,16 +167,27 @@ internal fun BudgetScreenContent(
                             ConnectedButtonGroup(
                                 options = IncomePlanMode.entries,
                                 selected = incomeMode,
+                                enabled = !busy.isBusy(INCOME_KEY),
                                 // A switch is written as it is made. The figure on show stays and only its meaning
                                 // changes — gross pay to take home from, or the amount budgeted — so switching back
                                 // and forth loses nothing.
                                 onSelect = { mode ->
                                     if (mode != incomeMode) {
+                                        val prevMode = incomeMode
+                                        val prevDraft = incomeDraft
                                         val figure = if (usingGross) grossDraft else state.plannedIncome
                                         incomeMode = mode
                                         incomeDraft = if (figure > 0) toDecimalString(figure) else ""
                                         incomeEditing = false
-                                        busy.run(INCOME_KEY, snackbarHostState) {
+                                        busy.run(
+                                            INCOME_KEY,
+                                            snackbarHostState,
+                                            successMessage = plannedIncomeSavedMessage,
+                                            onError = {
+                                                incomeMode = prevMode
+                                                incomeDraft = prevDraft
+                                            },
+                                        ) {
                                             if (mode == IncomePlanMode.gross) {
                                                 onSetIncomePlan(if (figure > 0) computeNetPay(figure).netPay else 0, mode, figure)
                                             } else {
@@ -185,7 +209,11 @@ internal fun BudgetScreenContent(
                         )
 
                         if (netPayBreakdown != null) {
-                            Text(stringResource(R.string.monthly_contributions), style = MaterialTheme.typography.labelMedium, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+                            Text(
+                                stringResource(R.string.monthly_contributions),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).semantics { heading() },
+                            )
                             Column(modifier = Modifier.padding(top = 4.dp)) {
                                 netPayBreakdown.contributions.forEach { contribution ->
                                     Row(
@@ -207,7 +235,11 @@ internal fun BudgetScreenContent(
                         }
 
                         if (state.incomeBreakdown.isNotEmpty()) {
-                            Text(stringResource(R.string.category_kind_income), style = MaterialTheme.typography.labelMedium, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+                            Text(
+                                stringResource(R.string.category_kind_income),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).semantics { heading() },
+                            )
                             Column(modifier = Modifier.padding(top = 4.dp)) {
                                 state.incomeBreakdown.forEach { entry ->
                                     Row(
@@ -281,7 +313,7 @@ internal fun BudgetScreenContent(
                 )
             }
 
-            if (state.summary != null && !state.hasAnyCategories) {
+            if (!state.hasAnyCategories) {
                 item { EmptyState(stringResource(R.string.budget_empty_title), YuukaMood.Stern, description = stringResource(R.string.budget_empty_description)) }
             }
 
@@ -292,7 +324,6 @@ internal fun BudgetScreenContent(
                         entries = state.expenseBreakdown,
                         currency = state.currency,
                         plannedIncome = state.plannedIncome,
-                        budgetMode = state.budgetMode,
                         busy = busy,
                         onSetAmount = onSetBudgetAmount,
                         onSetPercent = onSetBudgetPercent,
@@ -307,7 +338,6 @@ internal fun BudgetScreenContent(
                         entries = state.cashflowBreakdown,
                         currency = state.currency,
                         plannedIncome = state.plannedIncome,
-                        budgetMode = state.budgetMode,
                         busy = busy,
                         onSetAmount = onSetBudgetAmount,
                         onSetPercent = onSetBudgetPercent,
@@ -324,9 +354,16 @@ internal fun BudgetScreenContent(
             usingGross = usingGross,
             saving = busy.isBusy(INCOME_KEY),
             onSave = { draft, amount ->
-                incomeDraft = draft
                 val toSave = if (usingGross && amount > 0) computeNetPay(amount).netPay else amount
-                busy.run(INCOME_KEY, snackbarHostState, onSuccess = { incomeEditing = false }) {
+                busy.run(
+                    INCOME_KEY,
+                    snackbarHostState,
+                    successMessage = plannedIncomeSavedMessage,
+                    onSuccess = {
+                        incomeDraft = draft
+                        incomeEditing = false
+                    },
+                ) {
                     onSetIncomePlan(toSave, if (usingGross) IncomePlanMode.gross else IncomePlanMode.fixed, if (usingGross) amount else null)
                 }
             },
@@ -348,7 +385,7 @@ private fun PlannedIncomeDialog(
     onSave: (String, Long) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var draft by remember { mutableStateOf(initial) }
+    var draft by rememberSaveable { mutableStateOf(initial) }
     val form = rememberFormValidation()
     val amount = if (draft.isBlank()) 0L else parseMoney(draft)
     val amountField = form.field(
@@ -400,7 +437,6 @@ private fun BudgetSection(
     entries: List<CategoryBreakdown>,
     currency: String,
     plannedIncome: Long,
-    budgetMode: BudgetMode,
     busy: BusyState,
     onSetAmount: suspend (String, Long) -> Unit,
     onSetPercent: suspend (String, Double) -> Unit,
@@ -415,7 +451,6 @@ private fun BudgetSection(
                         position = positionInGroup(index, entries.lastIndex),
                         currency = currency,
                         plannedIncome = plannedIncome,
-                        budgetMode = budgetMode,
                         busy = busy,
                         onSetAmount = onSetAmount,
                         onSetPercent = onSetPercent,
@@ -436,18 +471,16 @@ private fun BudgetRow(
     position: ItemPosition,
     currency: String,
     plannedIncome: Long,
-    budgetMode: BudgetMode,
     busy: BusyState,
     onSetAmount: suspend (String, Long) -> Unit,
     onSetPercent: suspend (String, Double) -> Unit,
 ) {
-    val visibility = koinInject<AmountVisibility>()
     val snackbarHostState = LocalSnackbarHostState.current
     val health = budgetStatus(entry.actual, entry.planned)
     val percent = percentOf(entry.actual, entry.planned)
     val over = entry.planned > 0 && entry.remaining < 0
 
-    var editing by remember { mutableStateOf(false) }
+    var editing by rememberSaveable { mutableStateOf(false) }
 
     ListItem(
         onClick = { editing = true },
@@ -458,20 +491,26 @@ private fun BudgetRow(
             Column {
                 Text(
                     when {
-                        entry.planned > 0 -> visibility.displayMoney(entry.actual, currency) + " / " +
-                            visibility.displayMoney(entry.planned, currency) +
+                        entry.planned > 0 -> displayMoney(entry.actual, currency) + " / " +
+                            displayMoney(entry.planned, currency) +
                             (entry.plannedPercent?.let { " · ${formatPercentLabel(it)}%" } ?: "")
-                        entry.actual > 0 -> visibility.displayMoney(entry.actual, currency)
+                        entry.actual > 0 -> displayMoney(entry.actual, currency)
                         else -> stringResource(R.string.set_a_budget)
                     },
                 )
                 Text(
                     when {
                         entry.planned <= 0 -> if (entry.actual > 0) stringResource(R.string.unbudgeted) else stringResource(R.string.no_budget_set)
-                        over -> stringResource(R.string.amount_over, visibility.displayMoney(-entry.remaining, currency))
-                        else -> stringResource(R.string.amount_left, visibility.displayMoney(entry.remaining, currency))
+                        over -> stringResource(R.string.amount_over, displayMoney(-entry.remaining, currency))
+                        health == BudgetHealth.WARNING -> stringResource(R.string.amount_left, displayMoney(entry.remaining, currency)) +
+                            " · " + stringResource(R.string.budget_near_limit)
+                        else -> stringResource(R.string.amount_left, displayMoney(entry.remaining, currency))
                     },
-                    color = if (over) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    color = when {
+                        over -> MaterialTheme.colorScheme.error
+                        health == BudgetHealth.WARNING -> MaterialTheme.colorScheme.tertiary
+                        else -> Color.Unspecified
+                    },
                 )
             }
         },
@@ -480,13 +519,22 @@ private fun BudgetRow(
     )
 
     if (editing) {
+        val budgetSavedMessage = stringResource(R.string.budget_saved)
+        val budgetClearedMessage = stringResource(R.string.budget_cleared)
         BudgetDialog(
             entry = entry,
             currency = currency,
             plannedIncome = plannedIncome,
-            budgetMode = budgetMode,
             saving = busy.isBusy(entry.categoryId),
-            onSave = { save -> busy.run(entry.categoryId, snackbarHostState, onSuccess = { editing = false }, action = save) },
+            onSave = { cleared, save ->
+                busy.run(
+                    entry.categoryId,
+                    snackbarHostState,
+                    successMessage = if (cleared) budgetClearedMessage else budgetSavedMessage,
+                    onSuccess = { editing = false },
+                    action = save,
+                )
+            },
             onSetAmount = onSetAmount,
             onSetPercent = onSetPercent,
             onDismiss = { editing = false },
@@ -500,16 +548,15 @@ private fun BudgetDialog(
     entry: CategoryBreakdown,
     currency: String,
     plannedIncome: Long,
-    budgetMode: BudgetMode,
     saving: Boolean,
     /** Runs the save, closing the dialog once it has gone through; it stays open, spinning, until then. */
-    onSave: (suspend () -> Unit) -> Unit,
+    onSave: (cleared: Boolean, suspend () -> Unit) -> Unit,
     onSetAmount: suspend (String, Long) -> Unit,
     onSetPercent: suspend (String, Double) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var mode by remember { mutableStateOf(if (entry.plannedPercent != null) "percent" else "amount") }
-    var draft by remember {
+    var mode by rememberSaveable { mutableStateOf(if (entry.plannedPercent != null) "percent" else "amount") }
+    var draft by rememberSaveable {
         mutableStateOf(if (entry.plannedPercent != null) formatPercentLabel(entry.plannedPercent) else if (entry.planned > 0) toDecimalString(entry.planned) else "")
     }
     val form = remember { FormValidation() }
@@ -519,6 +566,7 @@ private fun BudgetDialog(
     val parsedPercent = if (mode == "percent") parsePercent(draft) else null
     val plannedProblem = when {
         draft.isBlank() -> null
+        mode == "percent" && plannedIncome <= 0 -> stringResource(R.string.budget_percent_needs_income)
         mode == "percent" -> if (parsedPercent == null) stringResource(R.string.percent_range_hint) else null
         plannedAmount == null -> stringResource(R.string.error_budget_number)
         plannedAmount < 0 -> stringResource(R.string.error_budget_negative)
@@ -531,7 +579,7 @@ private fun BudgetDialog(
         parsedPercent != null && draft.isNotBlank() -> stringResource(
             R.string.budget_percent_preview,
             formatPercentLabel(parsedPercent),
-            formatMoney(Math.round(plannedIncome * parsedPercent / 100.0), currency),
+            displayMoney(Math.round(plannedIncome * parsedPercent / 100.0), currency),
         )
         else -> null
     }
@@ -565,10 +613,11 @@ private fun BudgetDialog(
                     hint = percentHint,
                     enabled = !saving,
                     field = plannedField,
+                    onClear = { draft = "" },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
                 Text(
-                    stringResource(if (budgetMode == BudgetMode.fixed) R.string.budget_mode_fixed_hint else R.string.budget_mode_monthly_hint),
+                    stringResource(R.string.budget_fixed_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -580,7 +629,8 @@ private fun BudgetDialog(
                 onClick = {
                     val percent = parsedPercent
                     val amount = if (draft.isBlank()) 0L else plannedAmount
-                    onSave {
+                    val clearing = draft.isBlank() || (mode == "amount" && amount == 0L) || (mode == "percent" && percent == 0.0)
+                    onSave(clearing) {
                         when {
                             percent != null && draft.isNotBlank() -> onSetPercent(entry.categoryId, percent)
                             amount != null -> onSetAmount(entry.categoryId, amount)
@@ -598,11 +648,18 @@ private fun BudgetDialog(
 @Composable
 private fun BudgetProgressRing(percent: Int, color: Color, modifier: Modifier = Modifier) {
     val progress = (percent / 100f).coerceIn(0f, 1f)
-    Box(modifier = modifier.sizeIn(minWidth = 52.dp, minHeight = 52.dp), contentAlignment = Alignment.Center) {
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    val ringSize = (52 * fontScale).dp
+    Box(
+        modifier = modifier
+            .sizeIn(minWidth = ringSize, minHeight = ringSize)
+            .semantics(mergeDescendants = false) { contentDescription = "$percent%" },
+        contentAlignment = Alignment.Center,
+    ) {
         CircularWavyProgressIndicator(
             progress = { progress },
             color = color,
-            modifier = Modifier.size(52.dp),
+            modifier = Modifier.size(ringSize).clearAndSetSemantics {},
             amplitude = { p ->
                 // Sets the amplitude 0 when completed.
                 if (p >= 1f) 0f else 1f
@@ -616,6 +673,7 @@ private fun BudgetProgressRing(percent: Int, color: Color, modifier: Modifier = 
             ),
             maxLines = 1,
             softWrap = false,
+            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
@@ -633,8 +691,6 @@ private fun BudgetScreenPreview() {
                 incomeBreakdown = categories.filter { it.kind == CategoryKind.income },
                 cashflowBreakdown = categories.filter { it.kind == CategoryKind.transfer },
                 plannedIncome = PreviewData.summary.plannedIncome,
-                unspent = 415_000,
-                overspent = -154_900,
             ),
         )
     }

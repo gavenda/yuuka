@@ -11,7 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.MaterialTheme
 
-enum class ActionIcon { EDIT, ARCHIVE, RESTORE, DELETE, ADJUST, PAUSE, RESUME, ADD }
+enum class ActionIcon { ARCHIVE, RESTORE, DELETE, ADJUST, PAUSE, RESUME, ADD }
 
 /**
  * One of a row's actions behind its swipe, mirroring `ActionIcon.vue`: a filled icon button, primary, or error
@@ -28,7 +28,6 @@ fun ActionIconButton(
     loading: Boolean = false,
 ) {
     val iconRes = when (icon) {
-        ActionIcon.EDIT -> R.drawable.edit_48px
         ActionIcon.ARCHIVE -> R.drawable.archive_48px
         ActionIcon.RESTORE -> R.drawable.unarchive_48px
         ActionIcon.DELETE -> R.drawable.delete_48px

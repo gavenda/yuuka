@@ -27,8 +27,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -39,16 +44,15 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.TrendMonth
-import dev.gavenda.yuuka.domain.AmountVisibility
 import dev.gavenda.yuuka.domain.axisRange
 import dev.gavenda.yuuka.domain.axisScale
 import dev.gavenda.yuuka.domain.compactAmount
 import dev.gavenda.yuuka.domain.formatMonth
 import dev.gavenda.yuuka.domain.shortMonth
-import org.koin.compose.koinInject
+import dev.gavenda.yuuka.ui.common.LocalAmountsHidden
+import dev.gavenda.yuuka.ui.common.displayMoney
 import kotlin.math.abs
 import kotlin.math.ceil
 
@@ -69,8 +73,7 @@ private const val DIMMED_ALPHA = 0.4f
  */
 @Composable
 internal fun IncomeSpendChart(months: List<TrendMonth>, currency: String, modifier: Modifier = Modifier) {
-    val visibility = koinInject<AmountVisibility>()
-    val hidden by visibility.hidden.collectAsStateWithLifecycle()
+    val hidden = LocalAmountsHidden.current
     val colors = MaterialTheme.colorScheme
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -80,20 +83,29 @@ internal fun IncomeSpendChart(months: List<TrendMonth>, currency: String, modifi
 
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val selectedLabelStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurface, fontWeight = FontWeight.Medium)
-    val chartDescription = stringResource(R.string.dashboard_trend_income_spend)
+    val chartTitle = stringResource(R.string.dashboard_trend_income_spend)
+    val summaryLine = pluralStringResource(
+        if (kept >= 0) R.plurals.dashboard_trend_kept else R.plurals.dashboard_trend_overspent,
+        months.size,
+        displayMoney(abs(kept), currency),
+        months.size,
+    )
+    val incomeLabel = stringResource(R.string.category_kind_income)
+    val spentLabel = stringResource(R.string.label_spent)
+    val netLabel = stringResource(R.string.dashboard_trend_net)
+    val prevMonthLabel = stringResource(R.string.cd_previous_month)
+    val nextMonthLabel = stringResource(R.string.cd_next_month)
+    val selectedEntry = selected?.let { months.getOrNull(it) }
+    val selectedState = selectedEntry?.let {
+        "${formatMonth(it.month)}: $incomeLabel ${displayMoney(it.income, currency)}, " +
+            "$spentLabel ${displayMoney(it.expenses, currency)}, " +
+            "$netLabel ${displayMoney(it.net, currency)}"
+    }
 
     Card(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp)) {
-            Text(chartDescription, style = MaterialTheme.typography.titleLarge)
-            Text(
-                pluralStringResource(
-                    if (kept >= 0) R.plurals.dashboard_trend_kept else R.plurals.dashboard_trend_overspent,
-                    months.size,
-                    visibility.displayMoney(abs(kept), currency),
-                    months.size,
-                ),
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(chartTitle, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Text(summaryLine, style = MaterialTheme.typography.bodySmall)
 
             Row(modifier = Modifier.padding(top = 12.dp).fillMaxWidth().height(PLOT_HEIGHT + LABEL_HEIGHT)) {
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -106,12 +118,44 @@ internal fun IncomeSpendChart(months: List<TrendMonth>, currency: String, modifi
 
                     Canvas(
                         modifier = Modifier.fillMaxSize()
-                            .semantics { contentDescription = chartDescription }
+                            .semantics {
+                                contentDescription = "$chartTitle. $summaryLine"
+                                if (selectedState != null) stateDescription = selectedState
+                                if (months.isNotEmpty()) {
+                                    customActions = buildList {
+                                        val idx = selected ?: months.lastIndex
+                                        if (selected == null || idx > 0) {
+                                            add(CustomAccessibilityAction(prevMonthLabel) {
+                                                selected = if (selected == null) idx else (idx - 1).coerceAtLeast(0)
+                                                true
+                                            })
+                                        }
+                                        if (selected == null || idx < months.lastIndex) {
+                                            add(CustomAccessibilityAction(nextMonthLabel) {
+                                                selected = if (selected == null) idx else (idx + 1).coerceAtMost(months.lastIndex)
+                                                true
+                                            })
+                                        }
+                                    }
+                                }
+                            }
                             .pointerInput(months.size, widthPx) {
                                 detectTapGestures { offset ->
+                                    if (slot <= 0f) return@detectTapGestures
                                     val index = (offset.x / slot).toInt().coerceIn(0, months.size - 1)
                                     selected = if (selected == index) null else index
                                 }
+                            }
+                            .pointerInput(months.size, widthPx) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { offset ->
+                                        if (slot > 0f) selected = (offset.x / slot).toInt().coerceIn(0, months.size - 1)
+                                    },
+                                    onHorizontalDrag = { change, _ ->
+                                        change.consume()
+                                        if (slot > 0f) selected = (change.position.x / slot).toInt().coerceIn(0, months.size - 1)
+                                    },
+                                )
                             },
                     ) {
                         scale.ticks.forEach { tick ->
@@ -143,9 +187,9 @@ internal fun IncomeSpendChart(months: List<TrendMonth>, currency: String, modifi
                             anchorY = plotPx - maxOf(heightOf(entry.income), heightOf(entry.expenses)),
                             title = formatMonth(entry.month),
                             lines = listOf(
-                                "${stringResource(R.string.category_kind_income)}: ${visibility.displayMoney(entry.income, currency)}",
-                                "${stringResource(R.string.label_spent)}: ${visibility.displayMoney(entry.expenses, currency)}",
-                                "${stringResource(R.string.dashboard_trend_net)}: ${visibility.displayMoney(entry.net, currency)}",
+                                "${stringResource(R.string.category_kind_income)}: ${displayMoney(entry.income, currency)}",
+                                "${stringResource(R.string.label_spent)}: ${displayMoney(entry.expenses, currency)}",
+                                "${stringResource(R.string.dashboard_trend_net)}: ${displayMoney(entry.net, currency)}",
                             ),
                             onDismiss = { selected = null },
                         )
@@ -170,8 +214,7 @@ internal fun IncomeSpendChart(months: List<TrendMonth>, currency: String, modifi
  */
 @Composable
 internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier: Modifier = Modifier) {
-    val visibility = koinInject<AmountVisibility>()
-    val hidden by visibility.hidden.collectAsStateWithLifecycle()
+    val hidden = LocalAmountsHidden.current
     val colors = MaterialTheme.colorScheme
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
@@ -182,23 +225,25 @@ internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier:
 
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurfaceVariant)
     val selectedLabelStyle = MaterialTheme.typography.labelSmall.copy(color = colors.onSurface, fontWeight = FontWeight.Medium)
-    val chartDescription = stringResource(R.string.dashboard_trend_net_worth)
+    val chartTitle = stringResource(R.string.dashboard_trend_net_worth)
 
     val first = months.first()
     val change = months.last().netWorth - first.netWorth
     val since = formatMonth(first.month)
+    val trendSummary = when {
+        change > 0 -> stringResource(R.string.dashboard_trend_up, displayMoney(change, currency), since)
+        change < 0 -> stringResource(R.string.dashboard_trend_down, displayMoney(-change, currency), since)
+        else -> stringResource(R.string.dashboard_trend_level, since)
+    }
+    val prevMonthLabel = stringResource(R.string.cd_previous_month)
+    val nextMonthLabel = stringResource(R.string.cd_next_month)
+    val selectedNetEntry = selected?.let { months.getOrNull(it) }
+    val selectedNetState = selectedNetEntry?.let { "${formatMonth(it.month)}: ${displayMoney(it.netWorth, currency)}" }
 
     Card(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp)) {
-            Text(chartDescription, style = MaterialTheme.typography.titleLarge)
-            Text(
-                when {
-                    change > 0 -> stringResource(R.string.dashboard_trend_up, visibility.displayMoney(change, currency), since)
-                    change < 0 -> stringResource(R.string.dashboard_trend_down, visibility.displayMoney(-change, currency), since)
-                    else -> stringResource(R.string.dashboard_trend_level, since)
-                },
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(chartTitle, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Text(trendSummary, style = MaterialTheme.typography.bodySmall)
 
             Row(modifier = Modifier.padding(top = 12.dp).fillMaxWidth().height(PLOT_HEIGHT + LABEL_HEIGHT)) {
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -212,7 +257,27 @@ internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier:
 
                     Canvas(
                         modifier = Modifier.fillMaxSize()
-                            .semantics { contentDescription = chartDescription }
+                            .semantics {
+                                contentDescription = "$chartTitle. $trendSummary"
+                                if (selectedNetState != null) stateDescription = selectedNetState
+                                if (months.isNotEmpty()) {
+                                    customActions = buildList {
+                                        val idx = selected ?: months.lastIndex
+                                        if (selected == null || idx > 0) {
+                                            add(CustomAccessibilityAction(prevMonthLabel) {
+                                                selected = if (selected == null) idx else (idx - 1).coerceAtLeast(0)
+                                                true
+                                            })
+                                        }
+                                        if (selected == null || idx < months.lastIndex) {
+                                            add(CustomAccessibilityAction(nextMonthLabel) {
+                                                selected = if (selected == null) idx else (idx + 1).coerceAtMost(months.lastIndex)
+                                                true
+                                            })
+                                        }
+                                    }
+                                }
+                            }
                             .pointerInput(months.size, widthPx) {
                                 detectTapGestures { offset ->
                                     val index = if (spacing > 0) ((offset.x - pad) / spacing + 0.5f).toInt().coerceIn(0, months.size - 1) else 0
@@ -264,7 +329,7 @@ internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier:
                             anchorX = xOf(index),
                             anchorY = plotPx * fractionOf(entry.netWorth) - with(density) { 4.dp.toPx() },
                             title = formatMonth(entry.month),
-                            lines = listOf(visibility.displayMoney(entry.netWorth, currency)),
+                            lines = listOf(displayMoney(entry.netWorth, currency)),
                             onDismiss = { selected = null },
                         )
                     }
@@ -280,8 +345,15 @@ internal fun NetWorthChart(months: List<TrendMonth>, currency: String, modifier:
 @Composable
 private fun ValueAxis(ticks: List<Long>, yOf: (Long) -> Float, hidden: Boolean) {
     val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     val style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Canvas(modifier = Modifier.width(AXIS_WIDTH).fillMaxHeight()) {
+    val measuredWidth = remember(ticks, hidden, style, density) {
+        val maxTextPx = ticks.maxOfOrNull { tick ->
+            textMeasurer.measure(if (hidden) AXIS_MASK else compactAmount(tick), style, maxLines = 1).size.width
+        } ?: 0
+        maxOf(AXIS_WIDTH, with(density) { maxTextPx.toDp() } + 10.dp)
+    }
+    Canvas(modifier = Modifier.width(measuredWidth).fillMaxHeight().clearAndSetSemantics {}) {
         val plotPx = PLOT_HEIGHT.toPx()
         ticks.forEach { tick ->
             val layout = textMeasurer.measure(if (hidden) AXIS_MASK else compactAmount(tick), style, maxLines = 1)

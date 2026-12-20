@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 data class SaveTheChangeUiState(
     val enabled: Boolean = false,
@@ -20,6 +19,8 @@ data class SaveTheChangeUiState(
     /** Must be a transfer-scope category — a round-up posts as an ordinary transfer. Null stays uncategorized. */
     val categoryId: String? = null,
     val accounts: List<Account> = emptyList(),
+    /** Name of the configured destination account if it was archived, so the UI doesn't silently look unset. */
+    val archivedDestinationName: String? = null,
     /** Cashflow categories, grouped for picking — the same tree a transfer offers. */
     val categoryGroups: List<CategoryGroup> = emptyList(),
 )
@@ -34,17 +35,10 @@ class SaveTheChangeViewModel(private val ledgerRepository: LedgerRepository) : V
                 destinationAccountId = rule?.destinationAccountId,
                 categoryId = rule?.categoryId,
                 accounts = accounts.filter { !it.archived },
+                archivedDestinationName = accounts.firstOrNull { it.archived && it.id == rule?.destinationAccountId }?.name,
                 categoryGroups = groupForPicker(transferCategories(categories)),
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SaveTheChangeUiState())
-
-    init {
-        viewModelScope.launch {
-            runCatching { ledgerRepository.refreshRoundUpRule() }
-            runCatching { ledgerRepository.refreshAccounts() }
-            runCatching { ledgerRepository.refreshCategories() }
-        }
-    }
 
     /** A destination or category that is null now but was set is cleared, rather than left out of the write. */
     suspend fun save(enabled: Boolean, roundTo: Long, destinationAccountId: String?, categoryId: String?) {

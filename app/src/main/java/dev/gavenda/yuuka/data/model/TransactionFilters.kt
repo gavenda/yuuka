@@ -9,7 +9,6 @@ const val UNCATEGORIZED_FILTER_ID = "none"
  * of them, and every filter given must match.
  */
 data class TransactionFilters(
-    val month: String? = null,
     val accountIds: Set<String> = emptySet(),
     val categoryIds: Set<String> = emptySet(),
     val tagIds: Set<String> = emptySet(),

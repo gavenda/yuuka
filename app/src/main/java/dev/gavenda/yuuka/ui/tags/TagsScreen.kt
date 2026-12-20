@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
@@ -18,7 +19,6 @@ import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.Tag
 import dev.gavenda.yuuka.domain.isHexColour
 import dev.gavenda.yuuka.domain.sameName
-import dev.gavenda.yuuka.ui.common.rememberFormSwitch
 import dev.gavenda.yuuka.ui.common.*
 import org.koin.compose.viewmodel.koinViewModel
 import dev.gavenda.yuuka.domain.nextColor
@@ -27,9 +27,6 @@ import androidx.compose.ui.tooling.preview.Preview
 @Composable
 fun TagsScreen(modifier: Modifier = Modifier, viewModel: TagsViewModel = koinViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    // The totals move whenever a transaction is saved, so ask again each time the screen is shown.
-    LaunchedEffect(viewModel) { viewModel.refresh() }
 
     TagsScreenContent(
         state = state,
@@ -54,13 +51,16 @@ internal fun TagsScreenContent(
     val busy = rememberBusyState()
     val snackbarHostState = LocalSnackbarHostState.current
 
-    // `creating` opens the sheet, `editing` fills it.
-    var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Tag?>(null) }
-    // Beside a supporting pane the list stays usable, so opening another form asks first if this one has changes.
-    val switchForm = rememberFormSwitch()
-    // A form standing beside the list closes with the row it was editing, wherever that was deleted.
-    LaunchedEffect(state.tags) { if (editing?.let { open -> state.tags.none { it.id == open.id } } == true) editing = null }
+    // `creating` opens the sheet, `editingId` fills it.
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> state.tags.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.tags.firstOrNull { it.id == id } }
+    LaunchedEffect(state.tags) {
+        if (editingId != null && state.tags.none { it.id == editingId }) editingId = null
+        if (pendingDeleteId != null && state.tags.none { it.id == pendingDeleteId }) pendingDeleteId = null
+    }
 
     val tagAddedMessage = stringResource(R.string.tag_added)
     val tagUpdatedMessage = stringResource(R.string.tag_updated)
@@ -77,7 +77,7 @@ internal fun TagsScreenContent(
             ScreenFab(
                 label = stringResource(R.string.new_tag),
                 icon = R.drawable.add_48px,
-                onClick = { switchForm { editing = null; creating = true } },
+                onClick = { editingId = null; creating = true },
             )
         },
     ) { padding ->
@@ -131,8 +131,8 @@ internal fun TagsScreenContent(
                             deleting = busy.isBusy(deleteKey),
                             // The tag whose form stands beside the list.
                             selected = tag.id == editing?.id,
-                            onEdit = { switchForm { creating = false; editing = tag } },
-                            onDelete = { busy.run(deleteKey, snackbarHostState, successMessage = tagDeletedMessage) { onDeleteTag(tag.id) } },
+                            onEdit = { creating = false; editingId = tag.id },
+                            onDelete = { pendingDeleteId = tag.id },
                         )
                     }
                 }
@@ -153,13 +153,31 @@ internal fun TagsScreenContent(
                     formKey,
                     snackbarHostState,
                     successMessage = if (editing != null) tagUpdatedMessage else tagAddedMessage,
-                    onSuccess = { creating = false; editing = null },
+                    onSuccess = { creating = false; editingId = null },
                 ) {
                     val tag = editing
                     if (tag != null) onUpdateTag(tag.id, name, color) else onCreateTag(name, color)
                 }
             },
-            onCancel = { creating = false; editing = null },
+            onCancel = { creating = false; editingId = null },
+        )
+    }
+
+    pendingDelete?.let { tag ->
+        val deleteKey = "delete:${tag.id}"
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_confirm_title, tag.name),
+            body = stringResource(R.string.delete_tag_body),
+            deleting = busy.isBusy(deleteKey),
+            onConfirm = {
+                busy.run(
+                    deleteKey,
+                    snackbarHostState,
+                    successMessage = tagDeletedMessage,
+                    onSuccess = { pendingDeleteId = null },
+                ) { onDeleteTag(tag.id) }
+            },
+            onDismiss = { pendingDeleteId = null },
         )
     }
 }
@@ -202,10 +220,11 @@ private fun TagForm(
     onSave: (String, String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var name by remember { mutableStateOf(editing?.name ?: "") }
-    var color by remember { mutableStateOf(editing?.color ?: initialColor) }
+    var name by rememberSaveable { mutableStateOf(editing?.name ?: "") }
+    var color by rememberSaveable { mutableStateOf(editing?.color ?: initialColor) }
     // What the form opened with, so that closing it can tell an entry from an untouched form.
-    val opened = remember { name to color }
+    val openedName = rememberSaveable { editing?.name ?: "" }
+    val openedColor = rememberSaveable { editing?.color ?: initialColor }
 
     // Tags are unique per person whatever the case, so a name is checked against the others (an edit may keep its own).
     val form = rememberFormValidation()
@@ -218,10 +237,16 @@ private fun TagForm(
     FullScreenDialog(
         title = stringResource(if (editing != null) R.string.edit_tag else R.string.new_tag),
         onDismiss = onCancel,
-        onSave = { onSave(name.trim(), color) },
-        saveEnabled = form.valid(nameField, colourField),
+        onSave = {
+            if (!form.valid(nameField, colourField)) {
+                form.touchAll(nameField, colourField)
+            } else {
+                onSave(name.trim(), color)
+            }
+        },
+        saveEnabled = true,
         submitting = submitting,
-        dirty = (name to color) != opened,
+        dirty = name != openedName || color != openedColor,
     ) {
         YuukaTextField(
             value = name,

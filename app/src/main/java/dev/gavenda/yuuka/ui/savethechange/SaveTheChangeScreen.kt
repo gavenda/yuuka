@@ -8,6 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -17,20 +18,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
-import dev.gavenda.yuuka.data.remote.ApiError
-import dev.gavenda.yuuka.ui.common.ScreenTopBar
-import dev.gavenda.yuuka.ui.common.FieldError
-import dev.gavenda.yuuka.ui.common.LocalSnackbarHostState
-import dev.gavenda.yuuka.ui.common.SelectionDialog
-import dev.gavenda.yuuka.ui.common.rememberFormValidation
-import dev.gavenda.yuuka.ui.settings.ExpressiveButtonGroupSettingItem
-import dev.gavenda.yuuka.ui.settings.ExpressiveModalSelectionItem
-import dev.gavenda.yuuka.ui.settings.ExpressiveSwitchSettingItem
-import dev.gavenda.yuuka.ui.common.ItemPosition
-import dev.gavenda.yuuka.ui.common.GroupedItem
-import dev.gavenda.yuuka.ui.common.positionInGroup
-import dev.gavenda.yuuka.ui.settings.SettingsGroupContainer
-import dev.gavenda.yuuka.ui.settings.SettingsGroupHeader
+import dev.gavenda.yuuka.ui.common.*
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 import dev.gavenda.yuuka.domain.formatMoney
@@ -63,18 +51,15 @@ internal fun SaveTheChangeScreenContent(
     onSetRoundUpSource: suspend (accountId: String, roundUpSource: Boolean) -> Unit = { _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
-    val snackbarHostState = LocalSnackbarHostState.current
 
-    var enabledDraft by remember { mutableStateOf(state.enabled) }
-    var roundToDraft by remember { mutableLongStateOf(state.roundTo) }
-    var destinationDraft by remember { mutableStateOf(state.destinationAccountId) }
-    var categoryDraft by remember { mutableStateOf(state.categoryId) }
-    var isAccountSheetOpen by remember { mutableStateOf(false) }
-    var isSourceSheetOpen by remember { mutableStateOf(false) }
-    var isCategorySheetOpen by remember { mutableStateOf(false) }
+    var enabledDraft by rememberSaveable { mutableStateOf(state.enabled) }
+    var roundToDraft by rememberSaveable { mutableLongStateOf(state.roundTo) }
+    var destinationDraft by rememberSaveable { mutableStateOf(state.destinationAccountId) }
+    var categoryDraft by rememberSaveable { mutableStateOf(state.categoryId) }
+    var isAccountSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isSourceSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isCategorySheetOpen by rememberSaveable { mutableStateOf(false) }
 
-    val couldNotSaveMessage = stringResource(R.string.could_not_save_round_up_rule)
-    val couldNotSaveAccountMessage = stringResource(R.string.could_not_save_account)
     val chooseAnAccountLabel = stringResource(R.string.choose_an_account)
     val uncategorizedLabel = stringResource(R.string.category_uncategorized)
 
@@ -91,19 +76,14 @@ internal fun SaveTheChangeScreenContent(
         "destination",
         if (enabledDraft && state.accounts.none { it.id == destinationDraft }) stringResource(R.string.error_choose_destination) else null,
     )
+    // If the configured destination was archived while the rule is enabled, show the error immediately.
+    LaunchedEffect(state.archivedDestinationName, enabledDraft) {
+        if (enabledDraft && state.archivedDestinationName != null) destinationField.touch()
+    }
 
-    // There is no Save: every choice is written as it is made. The one thing the rule cannot do without
-    // is somewhere to put the change, so a rule switched on before a destination is picked waits on the
-    // screen — the error beside the field — and is written the moment an account is chosen.
     val persist: (Boolean, Long, String?, String?) -> Unit = { enabled, roundTo, destination, category ->
         if (!enabled || state.accounts.any { it.id == destination }) {
-            scope.launch {
-                try {
-                    onSave(enabled, roundTo, destination, category)
-                } catch (e: ApiError) {
-                    snackbarHostState.showSnackbar(e.message ?: couldNotSaveMessage)
-                }
-            }
+            scope.launch { onSave(enabled, roundTo, destination, category) }
         }
     }
 
@@ -183,7 +163,9 @@ internal fun SaveTheChangeScreenContent(
                     SelectionSettingRow(
                         icon = R.drawable.account_balance_wallet_fill_48px,
                         title = stringResource(R.string.destination_account),
-                        value = state.accounts.firstOrNull { it.id == destinationDraft }?.name ?: chooseAnAccountLabel,
+                        value = state.accounts.firstOrNull { it.id == destinationDraft }?.name
+                            ?: state.archivedDestinationName?.takeIf { destinationDraft == state.destinationAccountId }?.let { stringResource(R.string.name_archived, it) }
+                            ?: chooseAnAccountLabel,
                         position = ItemPosition.Bottom,
                         onClick = {
                             destinationField.touch()
@@ -263,15 +245,7 @@ internal fun SaveTheChangeScreenContent(
                     isSelected = account.roundUpSource,
                     position = positionInGroup(index, state.accounts.lastIndex),
                     multiSelect = true,
-                    onClick = {
-                        scope.launch {
-                            try {
-                                onSetRoundUpSource(account.id, !account.roundUpSource)
-                            } catch (e: ApiError) {
-                                snackbarHostState.showSnackbar(e.message ?: couldNotSaveAccountMessage)
-                            }
-                        }
-                    },
+                    onClick = { scope.launch { onSetRoundUpSource(account.id, !account.roundUpSource) } },
                 )
             }
         }

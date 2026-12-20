@@ -13,19 +13,4 @@ val databaseModule = module {
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
-
-    single { get<YuukaDatabase>().accountDao() }
-    single { get<YuukaDatabase>().accountTypeDao() }
-    single { get<YuukaDatabase>().categoryDao() }
-    single { get<YuukaDatabase>().tagDao() }
-    single { get<YuukaDatabase>().settingsDao() }
-    single { get<YuukaDatabase>().transferDao() }
-    single { get<YuukaDatabase>().transactionDao() }
-    single { get<YuukaDatabase>().budgetDao() }
-    single { get<YuukaDatabase>().incomePlanDao() }
-    single { get<YuukaDatabase>().summaryDao() }
-    single { get<YuukaDatabase>().payeeDao() }
-    single { get<YuukaDatabase>().roundUpRuleDao() }
-    single { get<YuukaDatabase>().subscriptionDao() }
-    single { get<YuukaDatabase>().investmentDao() }
 }

@@ -1,6 +1,8 @@
 package dev.gavenda.yuuka.ui.common
 
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import dev.gavenda.yuuka.R
@@ -30,13 +32,17 @@ class BusyState internal constructor(
     /**
      * Runs [action] under [key], disabling/spinning whatever button checks [isBusy] for it. Surfaces
      * an [ApiError]'s message as a snackbar; on success, calls [onSuccess] and, if given, shows
-     * [successMessage] as a confirmation snackbar. A second call for a [key] already running is ignored.
+     * [successMessage] as a confirmation snackbar (optionally with an [actionLabel] such as "Undo").
+     * A second call for a [key] already running is ignored.
      */
     fun run(
         key: String,
         snackbarHostState: SnackbarHostState,
         successMessage: String? = null,
+        actionLabel: String? = null,
+        onAction: (() -> Unit)? = null,
         onSuccess: (() -> Unit)? = null,
+        onError: (() -> Unit)? = null,
         action: suspend () -> Unit,
     ) {
         if (isBusy(key)) return
@@ -54,8 +60,16 @@ class BusyState internal constructor(
             }
             if (failure == null) {
                 onSuccess?.invoke()
-                if (successMessage != null) snackbarHostState.showSnackbar(successMessage)
+                if (successMessage != null) {
+                    val result = snackbarHostState.showSnackbar(
+                        message = successMessage,
+                        actionLabel = actionLabel,
+                        duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                    )
+                    if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+                }
             } else {
+                onError?.invoke()
                 snackbarHostState.showSnackbar(failure.message ?: genericErrorMessage)
             }
         }

@@ -22,9 +22,7 @@ import dev.gavenda.yuuka.data.model.Category
 import dev.gavenda.yuuka.data.model.CategoryKind
 import dev.gavenda.yuuka.domain.isHexColour
 import dev.gavenda.yuuka.domain.sameName
-import dev.gavenda.yuuka.ui.common.rememberFormSwitch
 import dev.gavenda.yuuka.ui.common.*
-import dev.gavenda.yuuka.ui.settings.SettingsGroupHeader
 import org.koin.compose.viewmodel.koinViewModel
 import dev.gavenda.yuuka.domain.nextColor
 import androidx.compose.ui.tooling.preview.Preview
@@ -50,23 +48,24 @@ internal fun CategoriesScreenContent(
     modifier: Modifier = Modifier,
     onToggleShowArchived: () -> Unit = {},
     onCreateCategory: suspend (name: String, kind: CategoryKind, color: String, parentId: String?) -> Unit = { _, _, _, _ -> },
-    onUpdateCategory: suspend (id: String, name: String, kind: CategoryKind, color: String) -> Unit = { _, _, _, _ -> },
+    onUpdateCategory: suspend (id: String, name: String, kind: CategoryKind, color: String, parentId: String?) -> Unit = { _, _, _, _, _ -> },
     onSetArchived: suspend (id: String, archived: Boolean) -> Unit = { _, _ -> },
     onDeleteCategory: suspend (id: String) -> Unit = {},
 ) {
     val busy = rememberBusyState()
     val snackbarHostState = LocalSnackbarHostState.current
 
-    var creatingIn by remember { mutableStateOf<CategorySection?>(null) }
-    var creatingParentId by remember { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<Category?>(null) }
-    // Beside a supporting pane the list stays usable, so opening another form asks first if this one has changes.
-    val switchForm = rememberFormSwitch()
-    // Where the form stands beside the list, the family it is editing opens with it, so its subcategories are in sight,
-    // and editing a category with none closes whichever family was open.
-    val formHost = LocalFullScreenDialogHost.current
-    // A form standing beside the list closes with the row it was editing, wherever that was deleted.
-    LaunchedEffect(state.categories) { if (editing?.let { open -> state.categories.none { it.id == open.id } } == true) editing = null }
+    var creatingSectionKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var creatingParentId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val creatingIn = creatingSectionKey?.let { key -> state.sections.firstOrNull { it.key == key } }
+    val editing = editingId?.let { id -> state.categories.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.categories.firstOrNull { it.id == id } }
+    LaunchedEffect(state.categories) {
+        if (editingId != null && state.categories.none { it.id == editingId }) editingId = null
+        if (pendingDeleteId != null && state.categories.none { it.id == pendingDeleteId }) pendingDeleteId = null
+    }
     // One family shows its subcategories at a time; opening another closes it, and every family starts closed.
     var expandedFamily by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -75,6 +74,7 @@ internal fun CategoriesScreenContent(
     val categoryDeletedMessage = stringResource(R.string.category_deleted)
     val categoryUpdatedMessage = stringResource(R.string.category_updated)
     val categoryAddedMessage = stringResource(R.string.category_added)
+    val undoLabel = stringResource(R.string.action_undo)
 
 
     Scaffold(
@@ -87,7 +87,7 @@ internal fun CategoriesScreenContent(
             ScreenFab(
                 label = stringResource(R.string.new_category),
                 icon = R.drawable.add_48px,
-                onClick = { switchForm { editing = null; creatingIn = state.sections.first(); creatingParentId = null } },
+                onClick = { editingId = null; creatingSectionKey = state.sections.first().key; creatingParentId = null },
             )
         },
     ) { padding ->
@@ -114,21 +114,30 @@ internal fun CategoriesScreenContent(
                 // Drawn as the settings screen draws its groups: the heading in the accent colour, then the section's
                 // rows as one segmented list. Each row is an item of its own, so the list only composes what is on show.
                 item(key = "section:${section.key}") {
+                    val sectionTitle = stringResource(section.titleRes)
                     // Section headings sit closer to their own group than to the preceding one (20dp above, 8dp below).
-                    Box(
+                    Column(
                         modifier = Modifier.animateItem().padding(
                             top = if (sectionIndex > 0) SectionGap else 0.dp,
                             bottom = 6.dp,
                         ),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        SettingsGroupHeader(title = "${section.title} (${section.families.size})")
+                        SettingsGroupHeader(title = "$sectionTitle (${section.families.size})")
+                        Text(
+                            stringResource(section.descriptionRes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        )
                     }
                 }
                 if (section.families.isEmpty()) {
                     item(key = "empty:${section.key}") {
+                        val sectionTitle = stringResource(section.titleRes)
                         GroupedItem(position = ItemPosition.Single, modifier = Modifier.animateItem().fillMaxWidth()) {
                             Text(
-                                stringResource(R.string.no_section_categories_yet, section.title.lowercase()),
+                                stringResource(R.string.no_section_categories_yet, sectionTitle.lowercase()),
                                 style = MaterialTheme.typography.bodyMedium,
                                 modifier = Modifier.padding(20.dp),
                             )
@@ -155,33 +164,25 @@ internal fun CategoriesScreenContent(
                             deleting = busy.isBusy(deleteKey),
                             selected = family.parent.id == editing?.id,
                             onClick = {
-                                switchForm {
-                                    creatingIn = null
-                                    editing = family.parent
-                                    if (formHost?.paneRoom == true) {
-                                        expandedFamily = family.parent.id.takeIf { family.children.isNotEmpty() }
-                                    }
-                                }
+                                creatingSectionKey = null
+                                editingId = family.parent.id
                             },
                             // One family is open at a time; opening another closes it.
                             onToggle = { expandedFamily = if (familyExpanded) null else family.parent.id },
                             onArchive = {
+                                val nextArchived = !family.parent.archived
                                 busy.run(
                                     archiveKey,
                                     snackbarHostState,
                                     successMessage = if (family.parent.archived) categoryRestoredMessage else categoryArchivedMessage,
-                                ) { onSetArchived(family.parent.id, !family.parent.archived) }
+                                    actionLabel = undoLabel,
+                                    onAction = {
+                                        busy.run(archiveKey, snackbarHostState) { onSetArchived(family.parent.id, !nextArchived) }
+                                    },
+                                ) { onSetArchived(family.parent.id, nextArchived) }
                             },
-                            onDelete = {
-                                busy.run(
-                                    deleteKey,
-                                    snackbarHostState,
-                                    successMessage = categoryDeletedMessage
-                                ) {
-                                    onDeleteCategory(family.parent.id)
-                                }
-                            },
-                            onAddSub = { switchForm { editing = null; creatingIn = section; creatingParentId = family.parent.id } },
+                            onDelete = { pendingDeleteId = family.parent.id },
+                            onAddSub = { editingId = null; creatingSectionKey = section.key; creatingParentId = family.parent.id },
                         )
                     }
                     // An open family's subcategories are rows of the list too; they come and go with the item animation.
@@ -200,23 +201,20 @@ internal fun CategoriesScreenContent(
                                 archiving = busy.isBusy(childArchiveKey),
                                 deleting = busy.isBusy(childDeleteKey),
                                 selected = child.id == editing?.id,
-                                onClick = { switchForm { creatingIn = null; editing = child } },
+                                onClick = { creatingSectionKey = null; editingId = child.id },
                                 onArchive = {
+                                    val nextArchived = !child.archived
                                     busy.run(
                                         childArchiveKey,
                                         snackbarHostState,
                                         successMessage = if (child.archived) categoryRestoredMessage else categoryArchivedMessage,
-                                    ) { onSetArchived(child.id, !child.archived) }
+                                        actionLabel = undoLabel,
+                                        onAction = {
+                                            busy.run(childArchiveKey, snackbarHostState) { onSetArchived(child.id, !nextArchived) }
+                                        },
+                                    ) { onSetArchived(child.id, nextArchived) }
                                 },
-                                onDelete = {
-                                    busy.run(
-                                        childDeleteKey,
-                                        snackbarHostState,
-                                        successMessage = categoryDeletedMessage
-                                    ) {
-                                        onDeleteCategory(child.id)
-                                    }
-                                },
+                                onDelete = { pendingDeleteId = child.id },
                             )
                         }
                     }
@@ -239,30 +237,57 @@ internal fun CategoriesScreenContent(
     }
 
     val section = creatingIn
-    if (section != null || editing != null) key(editing?.id, section, creatingParentId) {
+    if (section != null || editing != null) key(editing?.id, section?.key, creatingParentId) {
         val formKey = "category-form"
         val submitting = busy.isBusy(formKey)
         CategoryFormContent(
             sections = state.sections,
-            initialSection = section ?: state.sections.first(),
-            parentId = creatingParentId,
+            initialSection = section ?: editing?.let { edit -> state.sections.firstOrNull { it.kind == edit.kind } } ?: state.sections.first(),
+            parentId = if (editing != null) editing.parentId else creatingParentId,
             editing = editing,
             existing = state.categories,
             submitting = submitting,
-            parentOptionsFor = { section -> state.categories.filter { it.parentId == null && !it.archived && it.system == null && it.kind == section.kind } },
-            nextColorFor = { section -> nextColor(state.categories.count { it.kind == section.kind }) },
+            parentOptionsFor = { s ->
+                state.categories.filter {
+                    it.parentId == null && !it.archived && it.system == null && it.kind == s.kind && it.id != editing?.id
+                }
+            },
+            nextColorFor = { s -> nextColor(state.categories.count { it.kind == s.kind }) },
             onSave = { name, kind, color, chosenParentId ->
                 busy.run(
                     formKey,
                     snackbarHostState,
                     successMessage = if (editing != null) categoryUpdatedMessage else categoryAddedMessage,
-                    onSuccess = { creatingIn = null; editing = null },
+                    onSuccess = { creatingSectionKey = null; creatingParentId = null; editingId = null },
                 ) {
-                    if (editing != null) onUpdateCategory(editing!!.id, name, kind, color)
+                    if (editing != null) onUpdateCategory(editing.id, name, kind, color, chosenParentId)
                     else onCreateCategory(name, kind, color, chosenParentId)
                 }
             },
-            onCancel = { creatingIn = null; editing = null },
+            onCancel = { creatingSectionKey = null; creatingParentId = null; editingId = null },
+        )
+    }
+
+    pendingDelete?.let { category ->
+        val deleteKey = "delete:${category.id}"
+        val subCount = state.categories.count { it.parentId == category.id }
+        ConfirmDeleteDialog(
+            title = stringResource(R.string.delete_confirm_title, category.name),
+            body = if (subCount > 0) {
+                pluralStringResource(R.plurals.delete_category_with_subs_body, subCount, subCount)
+            } else {
+                stringResource(R.string.delete_category_body)
+            },
+            deleting = busy.isBusy(deleteKey),
+            onConfirm = {
+                busy.run(
+                    deleteKey,
+                    snackbarHostState,
+                    successMessage = categoryDeletedMessage,
+                    onSuccess = { pendingDeleteId = null },
+                ) { onDeleteCategory(category.id) }
+            },
+            onDismiss = { pendingDeleteId = null },
         )
     }
 }
@@ -452,17 +477,20 @@ private fun CategoryFormContent(
     onSave: (String, CategoryKind, String, String?) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var name by remember { mutableStateOf(editing?.name ?: "") }
-    var selectedSection by remember { mutableStateOf(initialSection) }
-    var selectedParentId by remember { mutableStateOf(parentId) }
-    var color by remember { mutableStateOf(editing?.color ?: nextColorFor(initialSection)) }
-    val openedName = remember { name }
-    val openedParentId = remember { selectedParentId }
+    var name by rememberSaveable { mutableStateOf(editing?.name ?: "") }
+    var selectedSectionKey by rememberSaveable { mutableStateOf(initialSection.key) }
+    var selectedParentId by rememberSaveable { mutableStateOf(parentId) }
+    var color by rememberSaveable { mutableStateOf(editing?.color ?: nextColorFor(initialSection)) }
+    val openedName by rememberSaveable { mutableStateOf(editing?.name ?: "") }
+    val openedSectionKey by rememberSaveable { mutableStateOf(initialSection.key) }
+    val openedParentId by rememberSaveable { mutableStateOf(parentId) }
+    val selectedSection = sections.firstOrNull { it.key == selectedSectionKey } ?: initialSection
+    val hasChildren = editing != null && existing.any { it.parentId == editing.id }
 
-    val kind = editing?.kind ?: selectedSection.kind
+    val kind = selectedSection.kind
 
     // A subcategory takes its parent's kind, and its name has to be unique among its siblings of that kind.
-    val siblingsParentId = editing?.parentId ?: selectedParentId
+    val siblingsParentId = selectedParentId
     val effectiveKind = siblingsParentId?.let { id -> existing.firstOrNull { it.id == id }?.kind } ?: kind
     val form = rememberFormValidation()
     val nameField = form.field(
@@ -476,25 +504,38 @@ private fun CategoryFormContent(
     FullScreenDialog(
         title = stringResource(if (editing != null) R.string.edit_category else R.string.new_category),
         onDismiss = onCancel,
-        onSave = { onSave(name.trim(), kind, color, selectedParentId) },
-        saveEnabled = form.valid(nameField, colourField),
+        onSave = {
+            if (!form.valid(nameField, colourField)) {
+                form.touchAll(nameField, colourField)
+            } else {
+                onSave(name.trim(), effectiveKind, color, selectedParentId)
+            }
+        },
+        saveEnabled = true,
         submitting = submitting,
         // A new category's colour follows its kind until one is picked, so choosing a kind alone is not an entry to lose.
-        dirty = name != openedName || selectedParentId != openedParentId || color != (editing?.color ?: nextColorFor(selectedSection)),
+        dirty = name != openedName ||
+            selectedParentId != openedParentId ||
+            (editing != null && selectedSectionKey != openedSectionKey) ||
+            color != (editing?.color ?: nextColorFor(selectedSection)),
     ) {
-        // What kind it is leads the form, as the shape of a transaction leads its own. A section is told by its key:
-        // the sections are rebuilt as the ledger changes, and the one held here would stop matching.
-        if (editing == null && parentId == null) {
+        // What kind it is leads the form, as the shape of a transaction leads its own. Top-level categories (or
+        // subcategories being promoted) can switch kind; a new subcategory started from a specific parent inherits its parent's.
+        if ((editing == null && parentId == null) || (editing != null && selectedParentId == null)) {
             ConnectedButtonGroup(
                 options = sections.map { it.key },
                 selected = selectedSection.key,
                 onSelect = { key ->
+                    val previous = selectedSection
                     val option = sections.first { it.key == key }
-                    selectedSection = option
+                    selectedSectionKey = option.key
                     selectedParentId = null
-                    color = nextColorFor(option)
+                    // Only advance the default colour if the user hasn't picked a custom one yet.
+                    if (editing == null && color == nextColorFor(previous)) {
+                        color = nextColorFor(option)
+                    }
                 },
-                label = { key -> sections.first { it.key == key }.title },
+                label = { key -> stringResource(sections.first { it.key == key }.titleRes) },
             )
         }
 
@@ -506,23 +547,21 @@ private fun CategoryFormContent(
             field = nameField
         )
 
-        if (editing == null) {
-            val parents = parentOptionsFor(selectedSection)
-            if (parentId != null) {
-                val parentName = parents.firstOrNull { it.id == parentId }?.name
-                Text(
-                    stringResource(R.string.nested_under, parentName ?: ""),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            } else if (parents.isNotEmpty()) {
-                val noneLabel = stringResource(R.string.parent_category_none)
-                DropdownField(
-                    label = stringResource(R.string.label_parent_category),
-                    value = parents.firstOrNull { it.id == selectedParentId }?.name ?: noneLabel,
-                    options = listOf(SelectOption<String?>(null, noneLabel)) + parents.map { SelectOption<String?>(it.id, it.name) },
-                    onSelect = { selectedParentId = it },
-                )
-            }
+        val parents = parentOptionsFor(selectedSection)
+        if (editing == null && parentId != null) {
+            val parentName = parents.firstOrNull { it.id == parentId }?.name
+            Text(
+                stringResource(R.string.nested_under, parentName ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else if (!hasChildren && parents.isNotEmpty()) {
+            val noneLabel = stringResource(R.string.parent_category_none)
+            DropdownField(
+                label = stringResource(R.string.label_parent_category),
+                value = parents.firstOrNull { it.id == selectedParentId }?.name ?: noneLabel,
+                options = listOf(SelectOption<String?>(null, noneLabel)) + parents.map { SelectOption<String?>(it.id, it.name) },
+                onSelect = { selectedParentId = it },
+            )
         }
 
         ColourField(color = color, onColorChange = { color = it }, field = colourField)

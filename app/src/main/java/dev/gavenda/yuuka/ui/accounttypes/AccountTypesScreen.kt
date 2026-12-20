@@ -1,5 +1,6 @@
 package dev.gavenda.yuuka.ui.accounttypes
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +14,17 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -41,8 +48,6 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun AccountTypesScreen(modifier: Modifier = Modifier, viewModel: AccountTypesViewModel = koinViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-
-    LaunchedEffect(viewModel) { viewModel.refresh() }
 
     AccountTypesScreenContent(
         state = state,
@@ -73,15 +78,20 @@ internal fun AccountTypesScreenContent(
 ) {
     val busy = rememberBusyState()
     val snackbarHostState = LocalSnackbarHostState.current
-    var adding by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf<AccountType?>(null) }
-    var showArchived by remember { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+    val renaming = renamingId?.let { id -> state.types.firstOrNull { it.id == id } }
+    LaunchedEffect(state.types) {
+        if (renamingId != null && state.types.none { it.id == renamingId }) renamingId = null
+    }
 
     val typeAddedMessage = stringResource(R.string.type_added)
     val typeRenamedMessage = stringResource(R.string.type_renamed)
     val typeRestoredMessage = stringResource(R.string.type_restored)
     val typeArchivedMessage = stringResource(R.string.type_archived)
     val typeDeletedMessage = stringResource(R.string.type_deleted)
+    val undoLabel = stringResource(R.string.action_undo)
 
     val types = state.types
     val active = types.filter { !it.archived }
@@ -99,10 +109,12 @@ internal fun AccountTypesScreenContent(
     LaunchedEffect(active) { if (draggingId == null) order = active }
     val visible = order + if (showArchived) archivedTypes else emptyList()
 
-    /** Writes the order on show, if it differs from what is saved. */
+    /** Writes the order on show, if it differs from what is saved; rolls back if the save fails. */
     fun commitOrder() {
         val ids = order.map { it.id }
-        if (ids != saved.map { it.id }) busy.run("type-order", snackbarHostState) { onReorder(ids) }
+        if (ids != saved.map { it.id }) {
+            busy.run("type-order", snackbarHostState, onError = { order = saved }) { onReorder(ids) }
+        }
     }
 
     /** Moves the active type [from] one place to [to], as the keyboard and a screen reader do it. */
@@ -139,6 +151,14 @@ internal fun AccountTypesScreenContent(
         dragOffset = 0f
         haptics.performHapticFeedback(HapticFeedbackType.GestureEnd)
         commitOrder()
+    }
+
+    /** Reverts an aborted drag back to the saved order rather than committing where the finger left off. */
+    fun cancelDrag() {
+        if (draggingId == null) return
+        draggingId = null
+        dragOffset = 0f
+        order = saved
     }
 
     val moveUpLabel = stringResource(R.string.action_move_up)
@@ -182,15 +202,21 @@ internal fun AccountTypesScreenContent(
                 val archiveLabel = stringResource(if (type.archived) R.string.cd_restore_item else R.string.cd_archive_item, type.name)
                 val deleteLabel = stringResource(R.string.cd_delete_item, type.name)
                 val onToggleArchive = {
+                    val nextArchived = !type.archived
                     busy.run(
                         archiveKey,
                         snackbarHostState,
                         successMessage = if (type.archived) typeRestoredMessage else typeArchivedMessage,
-                    ) { onSetArchived(type.id, !type.archived) }
+                        actionLabel = undoLabel,
+                        onAction = {
+                            busy.run(archiveKey, snackbarHostState) { onSetArchived(type.id, !nextArchived) }
+                        },
+                    ) { onSetArchived(type.id, nextArchived) }
                 }
                 val onDeleteType = {
                     busy.run(deleteKey, snackbarHostState, successMessage = typeDeletedMessage) { onDelete(type.id) }
                 }
+                val activePosition = if (!type.archived) order.indexOfFirst { it.id == type.id } else -1
                 SwipeToRevealActions(
                     // The dragged row lifts above the rest with elevation and follows the finger.
                     modifier = if (dragging) {
@@ -203,6 +229,8 @@ internal fun AccountTypesScreenContent(
                         Modifier.fillMaxWidth().animateItem()
                     },
                     accessibilityActions = buildList {
+                        if (activePosition > 0) add(CustomAccessibilityAction(moveUpLabel) { move(activePosition, activePosition - 1); true })
+                        if (activePosition in 0 until order.lastIndex) add(CustomAccessibilityAction(moveDownLabel) { move(activePosition, activePosition + 1); true })
                         add(CustomAccessibilityAction(archiveLabel) { onToggleArchive(); true })
                         if (type.accountCount == 0) add(CustomAccessibilityAction(deleteLabel) { onDeleteType(); true })
                     },
@@ -226,7 +254,7 @@ internal fun AccountTypesScreenContent(
                 ) {
                     ListItem(
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = { renaming = type },
+                        onClick = { renamingId = type.id },
                         shapes = groupedListItemShapes(
                             position = if (dragging) ItemPosition.Single else positionInGroup(index, visible.lastIndex),
                         ),
@@ -248,9 +276,29 @@ internal fun AccountTypesScreenContent(
                                     val position = order.indexOfFirst { it.id == type.id }
                                     val handleLabel = stringResource(R.string.cd_reorder_item, type.name)
                                     // The handle is the only place a drag starts, so the row's own swipe stays sideways.
+                                    // Focusable with Up/Down key support so keyboard/D-pad users can reorder without drag.
                                     Box(
                                         modifier = Modifier
                                             .size(48.dp)
+                                            .focusable()
+                                            .onPreviewKeyEvent { event ->
+                                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                                when (event.key) {
+                                                    Key.DirectionUp -> if (position > 0) {
+                                                        move(position, position - 1)
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
+                                                    Key.DirectionDown -> if (position < order.lastIndex) {
+                                                        move(position, position + 1)
+                                                        true
+                                                    } else {
+                                                        false
+                                                    }
+                                                    else -> false
+                                                }
+                                            }
                                             .semantics {
                                                 contentDescription = handleLabel
                                                 customActions = buildList {
@@ -266,7 +314,7 @@ internal fun AccountTypesScreenContent(
                                                         haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
                                                     },
                                                     onDragEnd = ::endDrag,
-                                                    onDragCancel = ::endDrag,
+                                                    onDragCancel = ::cancelDrag,
                                                     onDrag = { change, amount ->
                                                         change.consume()
                                                         dragBy(amount.y)
@@ -311,12 +359,12 @@ internal fun AccountTypesScreenContent(
                     nameKey,
                     snackbarHostState,
                     successMessage = if (editing != null) typeRenamedMessage else typeAddedMessage,
-                    onSuccess = { adding = false; renaming = null },
+                    onSuccess = { adding = false; renamingId = null },
                 ) {
                     if (editing != null) onRename(editing.id, name) else onCreate(name)
                 }
             },
-            onCancel = { adding = false; renaming = null },
+            onCancel = { adding = false; renamingId = null },
         )
     }
 }
@@ -330,7 +378,7 @@ private fun AccountTypeNameDialog(
     onSave: (String) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var name by remember { mutableStateOf(type?.name ?: "") }
+    var name by rememberSaveable { mutableStateOf(type?.name ?: "") }
     // Types are unique by name, so a name is checked against the others (a rename may keep its own).
     val form = rememberFormValidation()
     val nameField = form.field(

@@ -30,6 +30,8 @@ data class InvestmentsUiState(
     val holdings: List<Holding> = emptyList(),
     /** The accounts a trade can be made in: the active ones. A trade's must hold its security's currency, which the form asks. */
     val accounts: List<Account> = emptyList(),
+    /** Every account, including archived ones, so editing an older trade can still show its original broker account. */
+    val allAccounts: List<Account> = accounts,
     /** The broker accounts in use, with the cash they hold. */
     val brokerCash: Map<String, Long> = emptyMap(),
     /** The currency every aggregate figure leads with. */
@@ -111,6 +113,7 @@ class InvestmentsViewModel(
             securities = securities,
             holdings = holdings(trades, bySymbol, { byId[it]?.name }, { byId[it]?.currency }),
             accounts = accounts.filter { !it.archived },
+            allAccounts = accounts,
             brokerCash = brokers.associateWith { byId[it]?.balance ?: 0L },
             displayCurrency = settings?.displayCurrency ?: "PHP",
             loaded = true,

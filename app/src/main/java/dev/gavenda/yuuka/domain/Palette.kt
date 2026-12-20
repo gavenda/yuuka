@@ -14,17 +14,17 @@ import androidx.compose.ui.graphics.Color
  * not an automatic lightening of the light one. Mirrors the validated palette
  * in the web app's `src/lib/palette.ts`.
  */
-data class PaletteSlot(val name: String, val light: String, val dark: String)
+data class PaletteSlot(val name: String, val light: String)
 
 val PALETTE = listOf(
-    PaletteSlot("Blue", "#2a78d6", "#3987e5"),
-    PaletteSlot("Orange", "#eb6834", "#d95926"),
-    PaletteSlot("Aqua", "#1baf7a", "#199e70"),
-    PaletteSlot("Yellow", "#eda100", "#c98500"),
-    PaletteSlot("Magenta", "#e87ba4", "#d55181"),
-    PaletteSlot("Green", "#008300", "#008300"),
-    PaletteSlot("Violet", "#4a3aa7", "#9085e9"),
-    PaletteSlot("Red", "#e34948", "#e66767"),
+    PaletteSlot("Blue", "#2a78d6"),
+    PaletteSlot("Orange", "#eb6834"),
+    PaletteSlot("Aqua", "#1baf7a"),
+    PaletteSlot("Yellow", "#eda100"),
+    PaletteSlot("Magenta", "#e87ba4"),
+    PaletteSlot("Green", "#008300"),
+    PaletteSlot("Violet", "#4a3aa7"),
+    PaletteSlot("Red", "#e34948"),
 )
 
 /** The slot a new category should take, so defaults spread across the palette. */

@@ -17,8 +17,6 @@ data class Bank(
     @param:DrawableRes val logo: Int,
     /** A logo drawn for dark mode, where the bank has one. */
     @param:DrawableRes val logoDark: Int? = null,
-    /** Whether [logo] inverts in dark mode, for a dark mark with no dark-mode logo of its own. */
-    val invertDark: Boolean = false,
     /** The least commission the broker charges on a PSE trade, in centavos; most charge ₱20, some waive it. */
     val minCommission: Long = MIN_COMMISSION,
     /** Whether the broker rounds its fees up to the next centavo rather than to the nearest (see `pseFees`). */

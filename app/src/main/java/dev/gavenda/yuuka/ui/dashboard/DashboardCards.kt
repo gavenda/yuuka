@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardColors
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,7 +28,6 @@ import dev.gavenda.yuuka.data.model.Account
 import dev.gavenda.yuuka.data.model.CategoryBreakdown
 import dev.gavenda.yuuka.data.model.PayeeSpend
 import dev.gavenda.yuuka.data.model.Subscription
-import dev.gavenda.yuuka.domain.AmountVisibility
 import dev.gavenda.yuuka.domain.BudgetHealth
 import dev.gavenda.yuuka.domain.BudgetPace
 import dev.gavenda.yuuka.domain.InvestmentSummary
@@ -37,8 +38,8 @@ import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.statusColor
 import dev.gavenda.yuuka.ui.common.MoneyText
 import dev.gavenda.yuuka.ui.common.MoneyTone
+import dev.gavenda.yuuka.ui.common.displayMoney
 import dev.gavenda.yuuka.ui.common.harmonisedColor
-import org.koin.compose.koinInject
 import kotlin.math.roundToInt
 
 /**
@@ -46,6 +47,20 @@ import kotlin.math.roundToInt
  * category's colour as far as the plan reached, then the overrun in the error colour, the words beside it
  * saying the same so the colour is never alone. Mirrors `OverBudgetCard.vue`.
  */
+@Composable
+private fun DashboardCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    colors: CardColors = CardDefaults.cardColors(),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    if (onClick != null) {
+        Card(onClick = onClick, modifier = modifier.fillMaxWidth(), colors = colors, content = content)
+    } else {
+        Card(modifier = modifier.fillMaxWidth(), colors = colors, content = content)
+    }
+}
+
 @Composable
 private fun CardTitleRow(title: String, clickable: Boolean = false) {
     Row(
@@ -55,7 +70,7 @@ private fun CardTitleRow(title: String, clickable: Boolean = false) {
     ) {
         Text(
             title,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -77,8 +92,7 @@ internal fun OverBudgetCard(
     modifier: Modifier = Modifier,
     onOpen: (() -> Unit)? = null,
 ) {
-    val visibility = koinInject<AmountVisibility>()
-    val body: @Composable ColumnScope.() -> Unit = {
+    DashboardCard(modifier = modifier, onClick = onOpen) {
         Column(modifier = Modifier.padding(20.dp)) {
             CardTitleRow(stringResource(R.string.dashboard_over_budget), clickable = onOpen != null)
 
@@ -94,7 +108,7 @@ internal fun OverBudgetCard(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                stringResource(R.string.amount_over, visibility.displayMoney(-entry.remaining, currency)),
+                                stringResource(R.string.amount_over, displayMoney(-entry.remaining, currency)),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
@@ -103,8 +117,8 @@ internal fun OverBudgetCard(
                         Text(
                             stringResource(
                                 R.string.dashboard_spent_of_planned,
-                                visibility.displayMoney(entry.actual, currency),
-                                visibility.displayMoney(entry.planned, currency),
+                                displayMoney(entry.actual, currency),
+                                displayMoney(entry.planned, currency),
                             ),
                             modifier = Modifier.padding(top = 4.dp),
                             style = MaterialTheme.typography.bodySmall,
@@ -114,11 +128,6 @@ internal fun OverBudgetCard(
                 }
             }
         }
-    }
-    if (onOpen != null) {
-        Card(onClick = onOpen, modifier = modifier.fillMaxWidth(), content = body)
-    } else {
-        Card(modifier = modifier.fillMaxWidth(), content = body)
     }
 }
 
@@ -150,8 +159,7 @@ internal fun PlanCard(
     modifier: Modifier = Modifier,
     onOpen: (() -> Unit)? = null,
 ) {
-    val visibility = koinInject<AmountVisibility>()
-    val body: @Composable ColumnScope.() -> Unit = {
+    DashboardCard(modifier = modifier, onClick = onOpen) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             CardTitleRow(stringResource(R.string.dashboard_against_plan), clickable = onOpen != null)
 
@@ -162,7 +170,7 @@ internal fun PlanCard(
                     color = statusColor(pace.health),
                     marker = pace.day?.let { it.toFloat() / pace.days },
                     lines = listOf(
-                        stringResource(R.string.dashboard_spent_of_planned, visibility.displayMoney(pace.spent, currency), visibility.displayMoney(pace.planned, currency)),
+                        stringResource(R.string.dashboard_spent_of_planned, displayMoney(pace.spent, currency), displayMoney(pace.planned, currency)),
                         when {
                             pace.health == BudgetHealth.CRITICAL -> stringResource(R.string.dashboard_pace_past)
                             pace.day == null -> stringResource(R.string.dashboard_pace_within)
@@ -178,15 +186,10 @@ internal fun PlanCard(
                     label = stringResource(R.string.dashboard_income_received),
                     percent = incomePercent,
                     color = MaterialTheme.colorScheme.primary,
-                    lines = listOf(stringResource(R.string.dashboard_spent_of_planned, visibility.displayMoney(income, currency), visibility.displayMoney(plannedIncome, currency))),
+                    lines = listOf(stringResource(R.string.dashboard_spent_of_planned, displayMoney(income, currency), displayMoney(plannedIncome, currency))),
                 )
             }
         }
-    }
-    if (onOpen != null) {
-        Card(onClick = onOpen, modifier = modifier.fillMaxWidth(), content = body)
-    } else {
-        Card(modifier = modifier.fillMaxWidth(), content = body)
     }
 }
 
@@ -204,7 +207,7 @@ private fun PlanMeter(label: String, percent: Int, color: Color, lines: List<Str
         BoxWithConstraints(modifier = Modifier.padding(top = 6.dp).fillMaxWidth().height(16.dp), contentAlignment = Alignment.CenterStart) {
             LinearProgressIndicator(
                 progress = { (percent / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(8.dp),
+                modifier = Modifier.fillMaxWidth().height(8.dp).clearAndSetSemantics {},
                 color = color,
                 drawStopIndicator = {},
             )
@@ -233,7 +236,7 @@ internal fun AccountsCard(
     modifier: Modifier = Modifier,
     onOpen: (() -> Unit)? = null,
 ) {
-    val body: @Composable ColumnScope.() -> Unit = {
+    DashboardCard(modifier = modifier, onClick = onOpen) {
         Column(modifier = Modifier.padding(20.dp)) {
             CardTitleRow(stringResource(R.string.dashboard_accounts), clickable = onOpen != null)
 
@@ -241,7 +244,7 @@ internal fun AccountsCard(
                 if (type.isNotEmpty()) {
                     Text(
                         type,
-                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() },
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -274,11 +277,6 @@ internal fun AccountsCard(
             }
         }
     }
-    if (onOpen != null) {
-        Card(onClick = onOpen, modifier = modifier.fillMaxWidth(), content = body)
-    } else {
-        Card(modifier = modifier.fillMaxWidth(), content = body)
-    }
 }
 
 /**
@@ -290,18 +288,22 @@ internal fun AccountsCard(
 internal fun StillToPostCard(
     subscriptions: List<Subscription>,
     currency: String,
+    currencyOf: (accountId: String) -> String = { currency },
     modifier: Modifier = Modifier,
     onOpen: (() -> Unit)? = null,
 ) {
-    val visibility = koinInject<AmountVisibility>()
-    val total = subscriptions.sumOf { it.amount }
+    val totalsByCurrency = subscriptions
+        .groupBy { currencyOf(it.accountId) }
+        .map { (cur, list) -> cur to list.sumOf { it.amount } }
+        .sortedWith(compareByDescending<Pair<String, Long>> { it.first == currency }.thenBy { it.first })
+    val totalSummary = totalsByCurrency.map { (cur, sum) -> displayMoney(sum, cur) }.joinToString(" · ")
     val scheme = MaterialTheme.colorScheme
     val colors = CardDefaults.cardColors(containerColor = scheme.tertiaryContainer, contentColor = scheme.onTertiaryContainer)
-    val body: @Composable ColumnScope.() -> Unit = {
+    DashboardCard(modifier = modifier, onClick = onOpen, colors = colors) {
         Column(modifier = Modifier.padding(20.dp)) {
             CardTitleRow(stringResource(R.string.dashboard_still_to_post), clickable = onOpen != null)
             Text(
-                pluralStringResource(R.plurals.dashboard_still_to_post_summary, subscriptions.size, visibility.displayMoney(total, currency), subscriptions.size),
+                pluralStringResource(R.plurals.dashboard_still_to_post_summary, subscriptions.size, totalSummary, subscriptions.size),
                 style = MaterialTheme.typography.bodySmall,
             )
 
@@ -325,16 +327,11 @@ internal fun StillToPostCard(
                                 color = scheme.onTertiaryContainer.copy(alpha = 0.72f),
                             )
                         }
-                        MoneyText(subscription.amount, currency = currency, tone = MoneyTone.NEUTRAL, style = MaterialTheme.typography.bodyMedium)
+                        MoneyText(subscription.amount, currency = currencyOf(subscription.accountId), tone = MoneyTone.NEUTRAL, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         }
-    }
-    if (onOpen != null) {
-        Card(onClick = onOpen, modifier = modifier.fillMaxWidth(), colors = colors, content = body)
-    } else {
-        Card(modifier = modifier.fillMaxWidth(), colors = colors, content = body)
     }
 }
 
@@ -344,12 +341,11 @@ internal fun StillToPostCard(
  */
 @Composable
 internal fun TopPayeesCard(payees: List<PayeeSpend>, currency: String, modifier: Modifier = Modifier) {
-    val visibility = koinInject<AmountVisibility>()
     val largest = payees.maxOfOrNull { it.amount } ?: 0L
 
     Card(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp)) {
-            Text(stringResource(R.string.dashboard_top_payees), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.dashboard_top_payees), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
 
             Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 payees.forEach { payee ->
@@ -363,14 +359,14 @@ internal fun TopPayeesCard(payees: List<PayeeSpend>, currency: String, modifier:
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                pluralStringResource(R.plurals.dashboard_payee_times, payee.count, visibility.displayMoney(payee.amount, currency), payee.count),
+                                pluralStringResource(R.plurals.dashboard_payee_times, payee.count, displayMoney(payee.amount, currency), payee.count),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         LinearProgressIndicator(
                             progress = { if (largest > 0) (payee.amount.toFloat() / largest).coerceIn(0f, 1f) else 0f },
-                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth().height(8.dp),
+                            modifier = Modifier.padding(top = 4.dp).fillMaxWidth().height(8.dp).clearAndSetSemantics {},
                             drawStopIndicator = {},
                         )
                     }
@@ -394,8 +390,7 @@ internal fun AheadOfPaceCard(
     modifier: Modifier = Modifier,
     onOpen: (() -> Unit)? = null,
 ) {
-    val visibility = koinInject<AmountVisibility>()
-    val body: @Composable ColumnScope.() -> Unit = {
+    DashboardCard(modifier = modifier, onClick = onOpen) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Column {
                 CardTitleRow(stringResource(R.string.dashboard_ahead_of_pace), clickable = onOpen != null)
@@ -412,16 +407,11 @@ internal fun AheadOfPaceCard(
                     color = statusColor(BudgetHealth.WARNING),
                     marker = day.toFloat() / days,
                     lines = listOf(
-                        stringResource(R.string.dashboard_spent_of_planned, visibility.displayMoney(entry.actual, currency), visibility.displayMoney(entry.planned, currency)),
+                        stringResource(R.string.dashboard_spent_of_planned, displayMoney(entry.actual, currency), displayMoney(entry.planned, currency)),
                     ),
                 )
             }
         }
-    }
-    if (onOpen != null) {
-        Card(onClick = onOpen, modifier = modifier.fillMaxWidth(), content = body)
-    } else {
-        Card(modifier = modifier.fillMaxWidth(), content = body)
     }
 }
 

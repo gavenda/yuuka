@@ -56,8 +56,22 @@ class MoneyTest {
     fun `reads only a positive number as a rate`() {
         assertEquals(0.0172, parseRate(" 0.0172 ")!!, 0.0)
         assertEquals(1000.5, parseRate("1,000.5")!!, 0.0)
+        assertEquals(63.7796, parseRate("63,7796")!!, 0.0)
+        assertEquals(1000.5, parseRate("1.000,5")!!, 0.0)
         assertNull(parseRate("0"))
         assertNull(parseRate("-1"))
         assertNull(parseRate("abc"))
+    }
+
+    @Test
+    fun `parses comma-decimal and thousands-grouped money inputs safely`() {
+        assertEquals(1250L, parseMoney("12,50"))
+        assertEquals(1250L, parseMoney("12,5"))
+        assertEquals(50L, parseMoney(",50"))
+        assertEquals(-4599L, parseMoney("-45,99"))
+        assertEquals(123456L, parseMoney("1.234,56"))
+        assertEquals(123456L, parseMoney("1,234.56"))
+        assertEquals(123400L, parseMoney("1,234"))
+        assertEquals(100000000L, parseMoney("1,000,000"))
     }
 }

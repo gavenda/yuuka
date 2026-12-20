@@ -52,11 +52,6 @@ class SubscriptionsViewModel(
         SubscriptionsUiState(subscriptions, accounts, categories, payees, settings?.defaultAccountId, settings?.displayCurrency ?: DEFAULT_CURRENCY)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SubscriptionsUiState())
 
-    init {
-        // Whatever the last sync cached is already on screen; this just brings it up to date.
-        viewModelScope.launch { runCatching { subscriptionRepository.refresh() } }
-    }
-
     /** A new subscription when [id] is null, which always has a start date. */
     suspend fun save(id: String?, submission: SubscriptionSubmission) {
         with(submission) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,7 +26,6 @@ import dev.gavenda.yuuka.data.model.Payee
 import dev.gavenda.yuuka.data.model.PayeeKind
 import dev.gavenda.yuuka.data.model.Subscription
 import dev.gavenda.yuuka.domain.*
-import dev.gavenda.yuuka.ui.common.rememberFormSwitch
 import dev.gavenda.yuuka.ui.common.*
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -56,12 +56,14 @@ internal fun SubscriptionsScreenContent(
     val snackbarHostState = LocalSnackbarHostState.current
 
     var creating by rememberSaveable { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Subscription?>(null) }
-    var pendingDelete by remember { mutableStateOf<Subscription?>(null) }
-    // Beside a supporting pane the list stays usable, so opening another form asks first if this one has changes.
-    val switchForm = rememberFormSwitch()
-    // A form standing beside the list closes with the row it was editing, wherever that was deleted.
-    LaunchedEffect(state.subscriptions) { if (editing?.let { open -> state.subscriptions.none { it.id == open.id } } == true) editing = null }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> state.subscriptions.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.subscriptions.firstOrNull { it.id == id } }
+    LaunchedEffect(state.subscriptions) {
+        if (editingId != null && state.subscriptions.none { it.id == editingId }) editingId = null
+        if (pendingDeleteId != null && state.subscriptions.none { it.id == pendingDeleteId }) pendingDeleteId = null
+    }
 
     val activeAccounts = remember(state.accounts) { state.accounts.filter { !it.archived } }
     val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
@@ -71,6 +73,7 @@ internal fun SubscriptionsScreenContent(
     val deletedMessage = stringResource(R.string.subscription_deleted)
     val pausedMessage = stringResource(R.string.subscription_paused)
     val resumedMessage = stringResource(R.string.subscription_resumed)
+    val undoLabel = stringResource(R.string.action_undo)
 
 
     Scaffold(
@@ -85,7 +88,7 @@ internal fun SubscriptionsScreenContent(
                 ScreenFab(
                     label = stringResource(R.string.new_subscription),
                     icon = R.drawable.add_48px,
-                    onClick = { switchForm { editing = null; creating = true } },
+                    onClick = { editingId = null; creating = true },
                 )
             }
         },
@@ -144,14 +147,21 @@ internal fun SubscriptionsScreenContent(
                     currency = accountsById[subscription.accountId]?.currency ?: DEFAULT_CURRENCY,
                     toggling = busy.isBusy(toggleKey),
                     // The subscription whose form stands beside the list.
-                    selected = subscription.id == editing?.id,
-                    onEdit = { switchForm { creating = false; editing = subscription } },
+                    selected = subscription.id == editingId,
+                    onEdit = { creating = false; editingId = subscription.id },
                     onToggle = {
-                        busy.run(toggleKey, snackbarHostState, successMessage = if (subscription.enabled) pausedMessage else resumedMessage) {
-                            onSetEnabled(subscription.id, !subscription.enabled)
-                        }
+                        val nextEnabled = !subscription.enabled
+                        busy.run(
+                            toggleKey,
+                            snackbarHostState,
+                            successMessage = if (subscription.enabled) pausedMessage else resumedMessage,
+                            actionLabel = undoLabel,
+                            onAction = {
+                                busy.run(toggleKey, snackbarHostState) { onSetEnabled(subscription.id, !nextEnabled) }
+                            },
+                        ) { onSetEnabled(subscription.id, nextEnabled) }
                     },
-                    onDelete = { pendingDelete = subscription },
+                    onDelete = { pendingDeleteId = subscription.id },
                 )
             }
         }
@@ -161,11 +171,15 @@ internal fun SubscriptionsScreenContent(
         val formKey = "subscription-form"
         val submitting = busy.isBusy(formKey)
         val target = editing
-        val close = { creating = false; editing = null }
+        val close = { creating = false; editingId = null }
+        // Keep the subscription's own archived account pickable while editing so it doesn't deadlock on Save.
+        val formAccounts = remember(state.accounts, target?.accountId) {
+            state.accounts.filter { !it.archived || it.id == target?.accountId }
+        }
 
         SubscriptionForm(
             editing = target,
-            accounts = activeAccounts,
+            accounts = formAccounts,
             categories = state.categories,
             payees = state.payees,
             defaultAccountId = state.defaultAccountId,
@@ -191,11 +205,11 @@ internal fun SubscriptionsScreenContent(
             body = stringResource(R.string.delete_subscription_body, subscription.payee),
             deleting = deleting,
             onConfirm = {
-                busy.run(deleteKey, snackbarHostState, successMessage = deletedMessage, onSuccess = { pendingDelete = null }) {
+                busy.run(deleteKey, snackbarHostState, successMessage = deletedMessage, onSuccess = { pendingDeleteId = null }) {
                     onDelete(subscription.id)
                 }
             },
-            onDismiss = { pendingDelete = null },
+            onDismiss = { pendingDeleteId = null },
         )
     }
 }
@@ -302,19 +316,30 @@ private fun SubscriptionForm(
     // The API measures "not in the past" against the UTC calendar, so the picker does too.
     val today = remember { utcToday() }
     // A paused subscription's next run may already be behind us; leaving it alone is fine, choosing a new one is not.
-    val initialStart = remember(editing) { editing?.let { LocalDate.parse(it.nextRunOn) } ?: today.plusDays(1) }
-
-    var direction by remember(editing) { mutableStateOf(if (editing != null && editing.amount >= 0) Direction.INCOME else Direction.EXPENSE) }
-    var payee by remember(editing) { mutableStateOf(editing?.payee ?: "") }
-    var amount by remember(editing) { mutableStateOf(editing?.let { toDecimalString(kotlin.math.abs(it.amount)) } ?: "") }
-    var accountId by remember(editing) {
-        mutableStateOf(editing?.accountId ?: (accounts.firstOrNull { it.id == defaultAccountId } ?: accounts.firstOrNull())?.id ?: "")
+    val initialStartIso = rememberSaveable(editing?.id) {
+        editing?.nextRunOn ?: today.plusDays(1).format(DateTimeFormatter.ISO_LOCAL_DATE)
     }
-    var categoryId by remember(editing) { mutableStateOf(editing?.categoryId ?: "") }
-    var startOn by remember(editing) { mutableStateOf(initialStart) }
-    var notes by remember(editing) { mutableStateOf(editing?.notes ?: "") }
+    val initialStart = LocalDate.parse(initialStartIso)
+
+    var direction by rememberSaveable(editing?.id) { mutableStateOf(if (editing != null && editing.amount >= 0) Direction.INCOME else Direction.EXPENSE) }
+    var payee by rememberSaveable(editing?.id) { mutableStateOf(editing?.payee ?: "") }
+    var amount by rememberSaveable(editing?.id) { mutableStateOf(editing?.let { toDecimalString(kotlin.math.abs(it.amount)) } ?: "") }
+    var accountId by rememberSaveable(editing?.id) {
+        mutableStateOf(
+            editing?.accountId
+                ?: (accounts.firstOrNull { !it.archived && it.id == defaultAccountId } ?: accounts.firstOrNull { !it.archived })?.id
+                ?: "",
+        )
+    }
+    var categoryId by rememberSaveable(editing?.id) { mutableStateOf(editing?.categoryId ?: "") }
+    var startOnIso by rememberSaveable(editing?.id) { mutableStateOf(initialStartIso) }
+    val startOn = LocalDate.parse(startOnIso)
+    var notes by rememberSaveable(editing?.id) { mutableStateOf(editing?.notes ?: "") }
     // What the form opened with, so that closing it can tell an entry from an untouched form.
-    val opened = remember(editing) { listOf(direction, payee, amount, accountId, categoryId, startOn, notes) }
+    val opened = rememberSaveable(
+        editing?.id,
+        saver = listSaver<List<String>, String>(save = { it }, restore = { it }),
+    ) { listOf(direction.name, payee, amount, accountId, categoryId, startOnIso, notes) }
     var pickingDate by rememberSaveable { mutableStateOf(false) }
 
     val categoryGroups = remember(direction, categories) {
@@ -342,12 +367,20 @@ private fun SubscriptionForm(
         },
     )
     val accountField = form.field("account", if (accounts.none { it.id == accountId }) stringResource(R.string.error_choose_account) else null)
+    val startField = form.field(
+        "start",
+        if (startOn.isBefore(today) && (editing == null || startOn != initialStart)) stringResource(R.string.error_start_in_past) else null,
+    )
     val notesField = form.field("notes", if (notes.trim().length > NOTES_MAX) stringResource(R.string.error_too_long, NOTES_MAX) else null)
 
     FullScreenDialog(
         title = stringResource(if (editing != null) R.string.edit_subscription else R.string.new_subscription),
         onDismiss = onCancel,
         onSave = submit@{
+            if (!form.valid(payeeField, amountField, accountField, startField, notesField)) {
+                form.touchAll(payeeField, amountField, accountField, startField, notesField)
+                return@submit
+            }
             val minor = amountMinor ?: return@submit
 
             onSubmit(
@@ -358,13 +391,13 @@ private fun SubscriptionForm(
                     payee = payee.trim(),
                     notes = notes,
                     // Editing the date restarts the schedule from it; leaving it alone keeps the schedule as it is.
-                    startOn = if (editing == null || startOn != initialStart) startOn.format(DateTimeFormatter.ISO_LOCAL_DATE) else null,
+                    startOn = if (editing == null || startOn != initialStart) startOnIso else null,
                 ),
             )
         },
-        saveEnabled = form.valid(payeeField, amountField, accountField, notesField),
+        saveEnabled = true,
         submitting = submitting,
-        dirty = listOf(direction, payee, amount, accountId, categoryId, startOn, notes) != opened,
+        dirty = listOf(direction.name, payee, amount, accountId, categoryId, startOnIso, notes) != opened,
     ) {
         ConnectedButtonGroup(
             options = Direction.entries,
@@ -396,7 +429,7 @@ private fun SubscriptionForm(
 
                 payee = entry.payee
                 direction = wanted
-                entry.accountId?.takeIf { id -> accounts.any { it.id == id } }?.let { accountId = it }
+                entry.accountId?.takeIf { id -> accounts.any { !it.archived && it.id == id } }?.let { accountId = it }
                 categoryId = entry.categoryId?.takeIf { id -> usable.any { it.id == id } } ?: ""
                 if (notes.isBlank()) notes = entry.notes
             },
@@ -413,10 +446,12 @@ private fun SubscriptionForm(
             prefix = accounts.firstOrNull { it.id == accountId }?.let { currencySymbol(it.currency) } ?: "",
         )
 
+        val archivedFormat = stringResource(R.string.name_archived, "%1\$s")
+        val accountLabel = { acc: Account -> if (acc.archived) archivedFormat.format(acc.name) else acc.name }
         DropdownField(
             label = stringResource(R.string.label_account),
-            value = accounts.firstOrNull { it.id == accountId }?.name ?: "",
-            options = accounts.map { SelectOption(it.id, it.name) },
+            value = accounts.firstOrNull { it.id == accountId }?.let(accountLabel) ?: "",
+            options = accounts.map { SelectOption(it.id, accountLabel(it)) },
             onSelect = { accountId = it },
             field = accountField,
         )
@@ -432,21 +467,23 @@ private fun SubscriptionForm(
         )
 
         PickerField(
-            value = formatLongDate(startOn.format(DateTimeFormatter.ISO_LOCAL_DATE)),
+            value = formatLongDate(startOnIso),
             label = stringResource(if (editing != null) R.string.label_next_posts_on else R.string.label_starts_on),
             supportingText = stringResource(R.string.subscription_start_hint) +
                 if (editing != null) " " + stringResource(R.string.subscription_restart_hint) else "",
             onClick = { pickingDate = true },
             modifier = Modifier.fillMaxWidth(),
         )
+        FieldError(startField.error)
 
         if (pickingDate) {
             YuukaDatePickerDialog(
-                initial = startOn,
-                earliest = if (editing != null && initialStart.isBefore(today)) null else today,
+                initial = if (startOn.isBefore(today)) today else startOn,
+                earliest = today,
                 onDismiss = { pickingDate = false },
                 onPicked = {
-                    startOn = it
+                    startField.touch()
+                    startOnIso = it.format(DateTimeFormatter.ISO_LOCAL_DATE)
                     pickingDate = false
                 },
             )

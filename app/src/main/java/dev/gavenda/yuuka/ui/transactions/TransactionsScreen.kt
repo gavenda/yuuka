@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
@@ -18,27 +20,30 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.Trade
-import dev.gavenda.yuuka.data.remote.dto.ExchangeRate
+import dev.gavenda.yuuka.data.remote.ExchangeRate
 import dev.gavenda.yuuka.data.model.Transaction
 import dev.gavenda.yuuka.data.model.TransactionTag
 import dev.gavenda.yuuka.data.model.UNCATEGORIZED_FILTER_ID
-import dev.gavenda.yuuka.domain.AmountVisibility
+import dev.gavenda.yuuka.domain.AppPreferences
 import dev.gavenda.yuuka.domain.TransactionRow
 import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.formatTime
 import dev.gavenda.yuuka.domain.groupForPicker
-import dev.gavenda.yuuka.ui.common.rememberFormSwitch
+import dev.gavenda.yuuka.ui.investments.DeleteTradeDialog
 import dev.gavenda.yuuka.ui.investments.InvestmentsViewModel
 import dev.gavenda.yuuka.ui.investments.TradeForm
 import dev.gavenda.yuuka.ui.common.*
@@ -50,61 +55,7 @@ import androidx.compose.ui.graphics.Color
 import dev.gavenda.yuuka.data.remote.ApiError
 import androidx.compose.ui.tooling.preview.Preview
 
-/** How many items short of a list's end its next page is asked for, so it is usually there before the end is. */
-private const val LOAD_AHEAD = 10
-
 private const val FORM_KEY = "form"
-
-/** How many screens down the list has to be before scrolling back up offers the way to the top. */
-private const val BACK_TO_TOP_SCREENS = 2
-
-/** How near the top it goes off again: lower than where it comes on, so it cannot flicker at the edge. */
-private const val BACK_TO_TOP_OFF_SCREENS = 1
-
-/**
- * Whether the screen's button should take the list back to the top: it comes on while the list is scrolled up
- * from more than [BACK_TO_TOP_SCREENS] screens down, and goes off on scrolling down or within
- * [BACK_TO_TOP_OFF_SCREENS] of the top. Once pressed it holds until the list has got there, since the trip
- * itself would otherwise turn it off and on again on the way.
- */
-@Stable
-private class BackToTopState(private val listState: LazyListState) {
-    private var shown by mutableStateOf(false)
-    private var returning by mutableStateOf(false)
-
-    val active: Boolean get() = shown || returning
-
-    suspend fun follow() {
-        snapshotFlow {
-            Triple(listState.lastScrolledBackward, listState.firstVisibleItemIndex, listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1))
-        }.collect { (backward, index, screen) ->
-            if (returning) return@collect
-            shown = when {
-                !backward || index <= screen * BACK_TO_TOP_OFF_SCREENS -> false
-                index > screen * BACK_TO_TOP_SCREENS -> true
-                else -> shown
-            }
-        }
-    }
-
-    /** A drag cancels the scroll, and with it the hold. */
-    suspend fun scrollToTop() {
-        returning = true
-        try {
-            listState.animateScrollToItem(0)
-        } finally {
-            returning = false
-            shown = false
-        }
-    }
-}
-
-@Composable
-private fun rememberBackToTop(listState: LazyListState): BackToTopState {
-    val state = remember(listState) { BackToTopState(listState) }
-    LaunchedEffect(state) { state.follow() }
-    return state
-}
 
 /** What the form was opened on: the row being edited (and a transfer's inflow leg), or nothing for a new one. */
 private class FormTarget(val editing: Transaction?, val transferInflow: Transaction?)
@@ -112,6 +63,7 @@ private class FormTarget(val editing: Transaction?, val transferInflow: Transact
 @Composable
 fun TransactionsScreen(
     modifier: Modifier = Modifier,
+    scrollToTopTrigger: Int = 0,
     viewModel: TransactionsViewModel = koinViewModel(),
     investments: InvestmentsViewModel = koinViewModel(),
 ) {
@@ -120,24 +72,27 @@ fun TransactionsScreen(
     val tradesByLeg = remember(investmentState.trades) { investmentState.trades.associateBy { it.transactionId } }
     TransactionsScreenContent(
         tradeFor = { tradesByLeg[it] },
-        tradeForm = { trade, onDismiss ->
+        tradeForm = { trade, onDismiss, onDelete ->
             TradeForm(
                 state = investmentState,
                 searchEtfs = investments::searchEtfs,
                 addSecurity = investments::addSecurity,
                 onSave = { investments.updateTrade(trade.id, it) },
                 onDismiss = onDismiss,
+                onDelete = onDelete,
                 editing = trade,
             )
         },
+        deleteTradeDialog = { trade, onDone ->
+            DeleteTradeDialog(trade = trade, viewModel = investments, onDone = onDone)
+        },
         state = state,
         modifier = modifier,
+        scrollToTopTrigger = scrollToTopTrigger,
         onSearchTextChange = viewModel::setSearchText,
         onAccountFilterChange = viewModel::setAccountFilter,
         onCategoryFilterChange = viewModel::setCategoryFilter,
         onTagFilterChange = viewModel::setTagFilter,
-        onLoadMore = viewModel::loadMore,
-        onRefreshPayees = viewModel::refreshPayees,
         onSave = viewModel::save,
         onDelete = viewModel::delete,
         onLoadTransferFee = viewModel::transferFee,
@@ -151,13 +106,14 @@ fun TransactionsScreen(
 internal fun TransactionsScreenContent(
     state: TransactionsUiState,
     modifier: Modifier = Modifier,
+    scrollToTopTrigger: Int = 0,
     onSearchTextChange: (String) -> Unit = {},
     onAccountFilterChange: (Set<String>) -> Unit = {},
     onCategoryFilterChange: (Set<String>) -> Unit = {},
     onTagFilterChange: (Set<String>) -> Unit = {},
-    onLoadMore: () -> Unit = {},
-    onRefreshPayees: () -> Unit = {},
-    onSave: suspend (editing: Transaction?, TransactionSubmission) -> String = { _, _ -> "" },
+    onSave: suspend (editing: Transaction?, TransactionSubmission) -> TransactionSaveResult = { _, _ ->
+        TransactionSaveResult(SaveResultKind.TRANSACTION_ADDED)
+    },
     onDelete: suspend (Transaction) -> Unit = {},
     /** The fee a transfer already cost, for its edit form. */
     onLoadTransferFee: suspend (transferId: String) -> Transaction? = { null },
@@ -168,33 +124,92 @@ internal fun TransactionsScreenContent(
     /** The trade a row is the cash of, if it is one. */
     tradeFor: (transactionId: String) -> Trade? = { null },
     /** A trade's own form: its cash is not edited as a transaction, but the trade is, from here as from Investments. */
-    tradeForm: @Composable (Trade, onDismiss: () -> Unit) -> Unit = { _, _ -> },
+    tradeForm: @Composable (Trade, onDismiss: () -> Unit, onDelete: () -> Unit) -> Unit = { _, _, _ -> },
+    /** Confirmation dialog for deleting a trade via its cash leg or edit form. */
+    deleteTradeDialog: @Composable (Trade, onDone: () -> Unit) -> Unit = { _, _ -> },
 ) {
     val busy = rememberBusyState()
     val scope = rememberCoroutineScope()
     val snackbarHostState = LocalSnackbarHostState.current
+    val preferences = koinInject<AppPreferences>()
     val genericErrorMessage = stringResource(R.string.error_generic)
+    val transactionAddedMessage = stringResource(R.string.transaction_added)
+    val transactionUpdatedMessage = stringResource(R.string.transaction_updated)
+    val transferAddedMessage = stringResource(R.string.transfer_added)
+    val transferUpdatedMessage = stringResource(R.string.transfer_updated)
+    val roundUpSuffixTemplate = stringResource(R.string.round_up_saved_suffix)
     val transactionDeletedMessage = stringResource(R.string.transaction_deleted)
     val transferDeletedMessage = stringResource(R.string.transfer_deleted)
     val transferUnavailableMessage = stringResource(R.string.transfer_unavailable)
 
-    var form by remember { mutableStateOf<FormTarget?>(null) }
-    var formError by remember { mutableStateOf<String?>(null) }
-    var pendingDelete by remember { mutableStateOf<Transaction?>(null) }
-    var tradeEditing by remember { mutableStateOf<Trade?>(null) }
+    var creatingForm by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingTransferId by rememberSaveable { mutableStateOf<String?>(null) }
+    var loadedTransfer by remember { mutableStateOf<Pair<Transaction, Transaction>?>(null) }
+    var formError by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteTradeLegId by rememberSaveable { mutableStateOf<String?>(null) }
+    var tradeEditingId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Beside a supporting pane the list stays usable, so opening another form asks first if this one has changes.
-    val switchForm = rememberFormSwitch()
+    // Resolve open transaction/transfer/delete/trade targets from current rows so rotation preserves open dialogs.
+    val rowFormTarget: FormTarget? = remember(state.rows, editingId, loadedTransfer) {
+        val id = editingId ?: return@remember null
+        loadedTransfer?.takeIf { it.first.id == id }?.let { return@remember FormTarget(it.first, it.second) }
+        for (row in state.rows) {
+            when (row) {
+                is TransactionRow.Transfer -> if (row.leg.id == id || row.inflow.id == id) return@remember FormTarget(row.leg, row.inflow)
+                is TransactionRow.Single -> if (row.transaction.id == id) return@remember FormTarget(row.transaction, null)
+            }
+        }
+        null
+    }
+    LaunchedEffect(editingTransferId, rowFormTarget) {
+        val tid = editingTransferId ?: return@LaunchedEffect
+        if (rowFormTarget?.transferInflow != null) return@LaunchedEffect
+        val legs = onLoadTransfer(tid)?.filter { it.transferId == tid }
+        if (legs?.size == 2) loadedTransfer = legs[0] to legs[1]
+    }
+    val form: FormTarget? = when {
+        creatingForm -> FormTarget(null, null)
+        editingId != null -> rowFormTarget
+        else -> null
+    }
+    val pendingDelete: Transaction? = remember(state.rows, pendingDeleteId) {
+        val id = pendingDeleteId ?: return@remember null
+        state.rows.firstNotNullOfOrNull { row ->
+            when (row) {
+                is TransactionRow.Transfer -> row.leg.takeIf { it.id == id } ?: row.inflow.takeIf { it.id == id }
+                is TransactionRow.Single -> row.transaction.takeIf { it.id == id }
+            }
+        }
+    }
+    val tradeEditing: Trade? = tradeEditingId?.let { legId -> tradeFor(legId) }
+    val pendingDeleteTrade: Trade? = pendingDeleteTradeLegId?.let { legId -> tradeFor(legId) }
+
+    val closeForm = {
+        creatingForm = false
+        editingId = null
+        editingTransferId = null
+        loadedTransfer = null
+    }
+
     val openForm = { editing: Transaction?, transferInflow: Transaction? ->
-        switchForm {
-            onRefreshPayees()
-            formError = null
-            tradeEditing = null
-            form = FormTarget(editing, transferInflow)
+        formError = null
+        tradeEditingId = null
+        if (editing == null) {
+            creatingForm = true
+            editingId = null
+            editingTransferId = null
+            loadedTransfer = null
+        } else {
+            creatingForm = false
+            editingId = editing.id
+            editingTransferId = editing.transferId
+            loadedTransfer = if (transferInflow != null) editing to transferInflow else null
         }
     }
     // A trade's cash row opens the trade, whose form works its cash out again; the server refuses an edit of the row itself.
-    val openTrade = { trade: Trade -> switchForm { form = null; tradeEditing = trade } }
+    val openTrade = { trade: Trade -> closeForm(); tradeEditingId = trade.transactionId }
 
     val uncategorizedLabel = stringResource(R.string.category_uncategorized)
     val accountOptions = remember(state.accounts) { state.accounts.map { FilterOption(it.id, it.name) } }
@@ -207,7 +222,7 @@ internal fun TransactionsScreenContent(
     }
     val tagOptions = remember(state.tags) { state.tags.map { FilterOption(it.id, it.name) } }
     // Each filter button opens its options as a row of chips under the bar; pressing it again puts the row away.
-    var openFilter by remember { mutableStateOf<FilterKind?>(null) }
+    var openFilter by rememberSaveable { mutableStateOf<FilterKind?>(null) }
     val toggleFilter = { kind: FilterKind -> openFilter = if (openFilter == kind) null else kind }
     val openChips = when (openFilter) {
         FilterKind.ACCOUNTS -> FilterChips(FilterKind.ACCOUNTS, accountOptions, state.accountFilter, stringResource(R.string.no_accounts_yet), onAccountFilterChange)
@@ -226,8 +241,19 @@ internal fun TransactionsScreenContent(
     val scrollBehavior = SearchBarDefaults.enterAlwaysSearchBarScrollBehavior()
 
     val listState = rememberLazyListState()
-    val backToTopState = rememberBackToTop(listState)
-    val backToTop = backToTopState.active
+    val showBackToTop by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 15 } }
+    val scrollToTop: () -> Unit = {
+        scope.launch {
+            scrollBehavior.scrollState.scrollOffset = 0f
+            listState.animateScrollToItem(0)
+        }
+    }
+    LaunchedEffect(scrollToTopTrigger) {
+        if (scrollToTopTrigger > 0) {
+            scrollBehavior.scrollState.scrollOffset = 0f
+            listState.animateScrollToItem(0)
+        }
+    }
 
     val openEdit: (TransactionRow) -> Unit = { row ->
         when (row) {
@@ -251,7 +277,12 @@ internal fun TransactionsScreenContent(
         }
     }
     val askDelete = { row: TransactionRow ->
-        pendingDelete = row.transaction
+        val trade = tradeFor(row.transaction.id)
+        if (trade != null) {
+            pendingDeleteTradeLegId = trade.transactionId
+        } else {
+            pendingDeleteId = row.transaction.id
+        }
     }
 
     val hasActiveFilters = state.accountFilter.isNotEmpty() || state.categoryFilter.isNotEmpty() || state.tagFilter.isNotEmpty() || state.searchText.isNotBlank()
@@ -268,25 +299,51 @@ internal fun TransactionsScreenContent(
         contentWindowInsets = WindowInsets(0),
         modifier = modifier.appBarScroll(scrollBehavior),
         topBar = {
-            MonthSearchTopBar(
+            SearchTopBar(
                 search = searchFieldState,
                 searchHint = stringResource(R.string.search_payee_notes),
                 scrollBehavior = scrollBehavior,
-            ) {
+            ) { collapseSearch ->
                 // With a snackbar host of its own, since the view is a window over the one the shell's is in.
                 WithSnackbarOverlay {
-                    TransactionResults(state = state, onOpen = openEdit, onLoadMore = onLoadMore, modifier = Modifier.fillMaxSize())
+                    TransactionResults(
+                        state = state,
+                        onOpen = { row ->
+                            collapseSearch()
+                            openEdit(row)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             }
         },
         floatingActionButton = {
-            // Scrolling back up from deep in the list turns the button into a way straight to the top.
-            // One button whose action changes, so the rail keeps its slot rather than folding it away and back.
-            ScreenFab(
-                label = stringResource(if (backToTop) R.string.back_to_top else R.string.new_transaction),
-                icon = if (backToTop) R.drawable.arrow_upward_48px else R.drawable.add_48px,
-                onClick = { if (backToTop) scope.launch { backToTopState.scrollToTop() } else openForm(null, null) },
-            )
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AnimatedVisibility(
+                    visible = showBackToTop,
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut(),
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = scrollToTop,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    ) {
+                        Icon(
+                            painterResource(R.drawable.arrow_upward_48px),
+                            contentDescription = stringResource(R.string.back_to_top),
+                        )
+                    }
+                }
+                ScreenFab(
+                    label = stringResource(R.string.new_transaction),
+                    icon = R.drawable.add_48px,
+                    onClick = { openForm(null, null) },
+                )
+            }
         },
     ) { padding ->
         TransactionList(
@@ -298,7 +355,6 @@ internal fun TransactionsScreenContent(
             onClearFilters = if (hasActiveFilters) clearAllFilters else null,
             onOpen = openEdit,
             onDelete = askDelete,
-            onLoadMore = onLoadMore,
             modifier = Modifier.padding(padding).fillMaxSize(),
         ) {
             // The filters lead the list and scroll away with it, so the page is one list rather than a list under a header.
@@ -306,7 +362,7 @@ internal fun TransactionsScreenContent(
                 // Under the bar and in line with it: the account button's icon stands under the drawer button's, and
                 // the tag and category icons under the bar's two actions.
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = barAlignedEdgePadding),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // The button is only as wide as its label; the box takes the rest of the row, which pushes the icons to the end.
@@ -326,7 +382,7 @@ internal fun TransactionsScreenContent(
                         onClick = { toggleFilter(FilterKind.TAGS) },
                     )
                     FilterIconButton(
-                        icon = if (openFilter == FilterKind.CATEGORIES) R.drawable.filter_list_fill_48px else R.drawable.filter_list_48px,
+                        icon = R.drawable.filter_list_48px,
                         description = stringResource(R.string.filter_by_category),
                         count = state.categoryFilter.size,
                         onClick = { toggleFilter(FilterKind.CATEGORIES) },
@@ -338,12 +394,18 @@ internal fun TransactionsScreenContent(
     }
 
     form?.let { target -> key(target.editing?.id) {
+        // Keep accounts referenced by an edited transaction/transfer pickable even if archived.
+        val formAccounts = remember(state.accounts, target.editing?.accountId, target.transferInflow?.accountId) {
+            state.accounts.filter {
+                !it.archived || it.id == target.editing?.accountId || it.id == target.transferInflow?.accountId
+            }
+        }
         TransactionForm(
             editing = target.editing,
             transferInflow = target.transferInflow,
             loadTransferFee = onLoadTransferFee,
             lookUpRate = onLookUpRate,
-            accounts = state.accounts.filter { !it.archived },
+            accounts = formAccounts,
             categories = state.categories,
             tags = state.tags,
             payees = state.payees,
@@ -355,8 +417,17 @@ internal fun TransactionsScreenContent(
                 // A failure is the form's to say, so it stays open with the reason in it rather than a snackbar.
                 busy.launch(FORM_KEY) {
                     try {
-                        val message = onSave(target.editing, submission)
-                        form = null
+                        val result = onSave(target.editing, submission)
+                        val base = when (result.kind) {
+                            SaveResultKind.TRANSACTION_ADDED -> transactionAddedMessage
+                            SaveResultKind.TRANSACTION_UPDATED -> transactionUpdatedMessage
+                            SaveResultKind.TRANSFER_ADDED -> transferAddedMessage
+                            SaveResultKind.TRANSFER_UPDATED -> transferUpdatedMessage
+                        }
+                        val message = result.roundUp?.let { r ->
+                            roundUpSuffixTemplate.format(base, preferences.formatMoney(r.amount, r.currency), r.accountName)
+                        } ?: base
+                        closeForm()
                         // Not waited on: showSnackbar suspends while the message shows, and the busy key
                         // would keep the next form's Save spinning all that while.
                         scope.launch { snackbarHostState.showSnackbar(message) }
@@ -365,11 +436,26 @@ internal fun TransactionsScreenContent(
                     }
                 }
             },
-            onCancel = { form = null },
+            onCancel = closeForm,
+            onDelete = target.editing?.let { editing -> { pendingDeleteId = editing.id } },
         )
     } }
 
-    tradeEditing?.let { trade -> key(trade.id) { tradeForm(trade) { tradeEditing = null } } }
+    tradeEditing?.let { trade ->
+        key(trade.id) {
+            tradeForm(
+                trade,
+                { tradeEditingId = null },
+                { pendingDeleteTradeLegId = trade.transactionId },
+            )
+        }
+    }
+
+    pendingDeleteTrade?.let { trade ->
+        deleteTradeDialog(trade) {
+            pendingDeleteTradeLegId = null
+        }
+    }
 
     val toDelete = pendingDelete
     if (toDelete != null) {
@@ -387,15 +473,15 @@ internal fun TransactionsScreenContent(
                     snackbarHostState,
                     successMessage = if (isTransfer) transferDeletedMessage else transactionDeletedMessage,
                     onSuccess = {
-                        pendingDelete = null
+                        pendingDeleteId = null
                         // A form standing beside the list closes with what it was editing — either side of a transfer.
                         val open = form?.editing
-                        if (open != null && (open.id == toDelete.id || (isTransfer && open.transferId == toDelete.transferId))) form = null
-                        if (tradeEditing?.transactionId == toDelete.id) tradeEditing = null
+                        if (open != null && (open.id == toDelete.id || (isTransfer && open.transferId == toDelete.transferId))) closeForm()
+                        if (tradeEditing?.transactionId == toDelete.id) tradeEditingId = null
                     },
                 ) { onDelete(toDelete) }
             },
-            onDismiss = { pendingDelete = null },
+            onDismiss = { pendingDeleteId = null },
         )
     }
 }
@@ -414,24 +500,17 @@ private fun TransactionList(
     onClearFilters: (() -> Unit)?,
     onOpen: (TransactionRow) -> Unit,
     onDelete: (TransactionRow) -> Unit,
-    onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
     header: @Composable () -> Unit,
 ) {
-    val error = (state.status as? ScreenStatus.Error)?.message
     val grouped = remember(state.rows) { groupByDate(state.rows) }
     val currenciesByAccount = remember(state.accounts) { state.accounts.associate { it.id to it.currency } }
     val currencyOf: (String) -> String = { accountId -> currenciesByAccount[accountId] ?: state.currency }
-    LoadMoreAtEnd(listState, state, onLoadMore)
 
     LazyColumn(modifier = modifier, state = listState, contentPadding = contentPadding) {
         item(key = "header", contentType = "header") { header() }
 
-        if (error != null) {
-            item { Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
-        }
-
-        if (state.rows.isEmpty() && state.status == ScreenStatus.Loading) {
+        if (!state.loaded) {
             item {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 64.dp),
@@ -459,20 +538,30 @@ private fun TransactionList(
         } else {
             grouped.forEach { (date, rows) ->
                 item(key = "day:$date", contentType = "day") {
-                    val dayCurrencies = rows.filterIsInstance<TransactionRow.Single>().map { currencyOf(it.transaction.accountId) }.toSet()
-                    val dayCurrency = if (dayCurrencies.size == 1) dayCurrencies.first() else state.currency
-                    // A day's heading, drawn like the account groups': the date in primary, its
-                    // net at the end, inset past the rows it names.
+                    val dayTotals = rows
+                        .filterIsInstance<TransactionRow.Single>()
+                        .groupBy { currencyOf(it.transaction.accountId) }
+                        .map { (currency, list) -> currency to list.sumOf { it.transaction.amount } }
+                        .sortedWith(compareByDescending<Pair<String, Long>> { it.first == state.currency }.thenBy { it.first })
+                    // A day's heading, drawn like the account groups': the date at the start, its
+                    // net per currency at the end (never summing unlike currencies), inset past the rows it names.
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                     ) {
                         Text(
                             formatLongDate(date),
                             style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f).semantics { heading() },
                         )
-                        MoneyText(dailyAccrued(rows), tone = MoneyTone.SIGNED, currency = dayCurrency, style = MaterialTheme.typography.titleMedium)
+                        if (dayTotals.isNotEmpty()) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                dayTotals.forEach { (currency, total) ->
+                                    MoneyText(total, tone = MoneyTone.SIGNED, currency = currency, style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
+                        }
                     }
                 }
                 itemsIndexed(rows, key = { _, row -> row.key }) { index, row ->
@@ -487,11 +576,7 @@ private fun TransactionList(
                 }
             }
 
-            if (state.hasMore) {
-                item { NextPageFooter(state.moreError, onRetry = onLoadMore) }
-            } else {
-                item { ListEnd() }
-            }
+            item { ListEnd() }
         }
     }
 }
@@ -506,21 +591,13 @@ private fun TransactionList(
 private fun TransactionResults(
     state: TransactionsUiState,
     onOpen: (TransactionRow) -> Unit,
-    onLoadMore: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val error = (state.status as? ScreenStatus.Error)?.message
     val currenciesByAccount = remember(state.accounts) { state.accounts.associate { it.id to it.currency } }
     val currencyOf: (String) -> String = { accountId -> currenciesByAccount[accountId] ?: state.currency }
-    val listState = rememberLazyListState()
-    LoadMoreAtEnd(listState, state, onLoadMore)
 
-    LazyColumn(modifier = modifier, state = listState) {
-        if (error != null) {
-            item { Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) }
-        }
-
-        if (state.rows.isEmpty() && state.status != ScreenStatus.Loading) {
+    LazyColumn(modifier = modifier) {
+        if (state.loaded && state.rows.isEmpty()) {
             item {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
@@ -535,10 +612,6 @@ private fun TransactionResults(
             items(state.rows, key = { it.key }) { row ->
                 TransactionResultItem(row = row, currencyOf = currencyOf, onClick = { onOpen(row) })
             }
-
-            if (state.hasMore) {
-                item { NextPageFooter(state.moreError, onRetry = onLoadMore) }
-            }
         }
     }
 }
@@ -546,7 +619,6 @@ private fun TransactionResults(
 /** One transaction as Material's own list item, on the search view's colour rather than a container of its own. */
 @Composable
 private fun TransactionResultItem(row: TransactionRow, currencyOf: (String) -> String, onClick: () -> Unit) {
-    val visibility = koinInject<AmountVisibility>()
     val transaction = row.transaction
     val where = when (row) {
         is TransactionRow.Transfer -> stringResource(R.string.transfer_account_flow, row.fromAccountName.orEmpty(), row.toAccountName.orEmpty())
@@ -578,7 +650,7 @@ private fun TransactionResultItem(row: TransactionRow, currencyOf: (String) -> S
                         MoneyText(row.amount, tone = MoneyTone.TRANSFER, currency = fromCurrency, style = MaterialTheme.typography.bodyLarge)
                         if (fromCurrency != toCurrency) {
                             Text(
-                                "→ ${visibility.displayMoney(row.inflow.amount, toCurrency)}",
+                                "→ ${displayMoney(row.inflow.amount, toCurrency)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.secondary,
                             )
@@ -609,28 +681,6 @@ private val TransactionRow.key: String
         is TransactionRow.Single -> transaction.id
     }
 
-/**
- * Makes either list an endless one: the next page is asked for as the end comes within [LOAD_AHEAD] items of
- * showing, so there is nothing to press for it. It is asked for again when a page lands with the end still in
- * reach, and once a load that was in the way has finished. A page that could not be had is not asked for again
- * from here, which would only repeat the failure for as long as the end stayed in reach — the foot of the list
- * says so and offers to ([NextPageFooter]).
- */
-@Composable
-private fun LoadMoreAtEnd(listState: LazyListState, state: TransactionsUiState, onLoadMore: () -> Unit) {
-    val endInReach by remember(listState) {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val lastShown = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-            lastShown >= layout.totalItemsCount - 1 - LOAD_AHEAD
-        }
-    }
-
-    LaunchedEffect(endInReach, state.hasMore, state.loadedCount, state.status, state.moreError) {
-        if (endInReach && state.hasMore && state.moreError == null) onLoadMore()
-    }
-}
-
 private fun groupByDate(rows: List<TransactionRow>): List<Pair<String, List<TransactionRow>>> {
     val groups = LinkedHashMap<String, MutableList<TransactionRow>>()
     for (row in rows) {
@@ -639,10 +689,6 @@ private fun groupByDate(rows: List<TransactionRow>): List<Pair<String, List<Tran
     }
     return groups.entries.map { it.key to it.value }
 }
-
-/** Net change to your accounts' balances for the day — transfers move money between your own accounts, so they don't count, mirroring why `AccountGroup.total` sums balances rather than raw amounts. */
-private fun dailyAccrued(rows: List<TransactionRow>): Long =
-    rows.filterIsInstance<TransactionRow.Single>().sumOf { it.transaction.amount }
 
 @Composable
 private fun TransactionRowItem(
@@ -653,7 +699,6 @@ private fun TransactionRowItem(
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val visibility = koinInject<AmountVisibility>()
     val notes = when (row) {
         is TransactionRow.Transfer -> row.notes
         is TransactionRow.Single -> row.transaction.notes
@@ -672,6 +717,7 @@ private fun TransactionRowItem(
         // One of the day's rows rather than a card of its own: round where the day starts and ends,
         // near-square where it meets the row beside it, as the account groups are drawn.
         GroupedItem(position = position, modifier = Modifier.fillMaxWidth(), onClick = onClick, selected = selected) {
+          val use24Hour = rememberUse24Hour()
           val secondaryColor = if (selected) {
               MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
           } else {
@@ -689,7 +735,7 @@ private fun TransactionRowItem(
                         supporting = {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 AccountFlow(row.fromAccountName.orEmpty(), row.toAccountName.orEmpty())
-                                formatTime(row.leg.occurredOn)?.let { time ->
+                                formatTime(row.leg.occurredOn, use24Hour)?.let { time ->
                                     Text(time, style = MaterialTheme.typography.bodySmall, color = secondaryColor)
                                 }
                             }
@@ -704,13 +750,13 @@ private fun TransactionRowItem(
                                 )
                                 if (fromCurrency != toCurrency) {
                                     Text(
-                                        "→ ${visibility.displayMoney(row.inflow.amount, toCurrency)}",
+                                        "→ ${displayMoney(row.inflow.amount, toCurrency)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (selected) secondaryColor else MaterialTheme.colorScheme.secondary,
                                     )
                                 }
                                 Text(
-                                    visibility.displayMoney(row.leg.runningBalance, fromCurrency),
+                                    displayMoney(row.leg.runningBalance, fromCurrency),
                                     style = MaterialTheme.typography.bodySmall,
                                     // An overdrawn account reads in the error colour, as its balance does on the Accounts screen.
                                     color = if (!selected && row.leg.runningBalance < 0) MaterialTheme.colorScheme.error else secondaryColor,
@@ -740,7 +786,7 @@ private fun TransactionRowItem(
                                         color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.tertiary,
                                     )
                                 }
-                                formatTime(transaction.occurredOn)?.let { time ->
+                                formatTime(transaction.occurredOn, use24Hour)?.let { time ->
                                     Text(time, style = MaterialTheme.typography.bodySmall, color = secondaryColor)
                                 }
                             }
@@ -754,7 +800,7 @@ private fun TransactionRowItem(
                                     style = MaterialTheme.typography.titleMedium,
                                 )
                                 Text(
-                                    visibility.displayMoney(transaction.runningBalance, rowCurrency),
+                                    displayMoney(transaction.runningBalance, rowCurrency),
                                     style = MaterialTheme.typography.bodySmall,
                                     // An overdrawn account reads in the error colour, as its balance does on the Accounts screen.
                                     color = if (!selected && transaction.runningBalance < 0) MaterialTheme.colorScheme.error else secondaryColor,
@@ -898,12 +944,13 @@ private fun AccountFilterButton(
 
 @Composable
 private fun FilterIconButton(@DrawableRes icon: Int, description: String, count: Int, onClick: () -> Unit) {
+    val accessibleDescription = if (count > 0) stringResource(R.string.cd_filter_active_count, description, count) else description
     IconButton(onClick = onClick) {
         // A count of active filters is not an alert, so it leaves the badge's default error colour.
         BadgedBox(badge = { if (count > 0) Badge(containerColor = MaterialTheme.colorScheme.tertiary) { Text(count.toString()) } }) {
             Icon(
                 painterResource(icon),
-                contentDescription = description,
+                contentDescription = accessibleDescription,
             )
         }
     }
@@ -945,7 +992,7 @@ private fun FilterChipRow(chips: FilterChips?) {
                                 onClick = { shown.onChange(if (active) shown.selected - option.id else shown.selected + option.id) },
                                 label = { Text(option.label) },
                                 leadingIcon = if (active) {
-                                    { Icon(painterResource(R.drawable.done_48px), contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
+                                    { Icon(painterResource(R.drawable.check_48px), contentDescription = null, modifier = Modifier.size(FilterChipDefaults.IconSize)) }
                                 } else {
                                     null
                                 },
@@ -986,8 +1033,7 @@ private fun TransactionsScreenPreview() {
                 categories = PreviewData.categories,
                 tags = PreviewData.tags,
                 rows = PreviewData.rows,
-                total = PreviewData.rows.size,
-                loadedCount = PreviewData.rows.size,
+                loaded = true,
             ),
         )
     }

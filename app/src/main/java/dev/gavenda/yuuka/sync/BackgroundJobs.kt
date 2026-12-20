@@ -6,12 +6,13 @@ import androidx.work.*
 import dev.gavenda.yuuka.auth.AuthManager
 import dev.gavenda.yuuka.data.Ids
 import dev.gavenda.yuuka.data.local.YuukaDatabase
-import dev.gavenda.yuuka.data.local.dao.*
 import dev.gavenda.yuuka.data.local.entity.*
 import dev.gavenda.yuuka.data.model.SecurityKinds
 import dev.gavenda.yuuka.data.remote.*
-import dev.gavenda.yuuka.domain.LedgerEngine
+import dev.gavenda.yuuka.domain.nextOccurrence
 import dev.gavenda.yuuka.repository.SyncRepository
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -35,12 +36,12 @@ private const val ETF_STALE_HOURS = 6L
  */
 class SubscriptionRunner(
     private val firestore: FirestoreStore,
-    private val subscriptionDao: SubscriptionDao,
-    private val transactionDao: TransactionDao,
-    private val accountDao: AccountDao,
-    private val categoryDao: CategoryDao,
-    private val syncRepository: SyncRepository,
+    database: YuukaDatabase,
 ) {
+    private val subscriptionDao = database.subscriptionDao()
+    private val transactionDao = database.transactionDao()
+    private val accountDao = database.accountDao()
+
     suspend fun runDue(now: Instant = Instant.now()): Int {
         val through = now.atZone(ZoneOffset.UTC).toLocalDate().toString()
         val nowIso = now.toString()
@@ -55,14 +56,13 @@ class SubscriptionRunner(
                 val occurrences = mutableListOf<Pair<String, String>>()
                 var date = sub.nextRunOn
                 while (date <= through && occurrences.size < MAX_CATCH_UP) {
-                    val next = LedgerEngine.nextOccurrence(sub.dayOfMonth, date)
+                    val next = nextOccurrence(sub.dayOfMonth, date)
                     occurrences += date to next
                     date = next
                 }
                 if (occurrences.isEmpty()) continue
 
-                val account = accountDao.byId(sub.accountId) ?: continue
-                val category = sub.categoryId?.let { categoryDao.byId(it) }
+                if (accountDao.byId(sub.accountId) == null) continue
                 val newTxns = mutableListOf<TransactionEntity>()
 
                 for ((occDate, _) in occurrences) {
@@ -71,10 +71,7 @@ class SubscriptionRunner(
                     newTxns += TransactionEntity(
                         id = txnId,
                         accountId = sub.accountId,
-                        accountName = account.name,
                         categoryId = sub.categoryId,
-                        categoryName = category?.name,
-                        categoryColor = category?.color,
                         amount = sub.amount,
                         occurredOn = occDate,
                         payee = sub.payee,
@@ -82,8 +79,6 @@ class SubscriptionRunner(
                         transferId = null,
                         feeTransferId = null,
                         source = "subscription",
-                        automated = true,
-                        runningBalance = account.balance + sub.amount,
                         createdAt = nowIso,
                         updatedAt = nowIso,
                     )
@@ -107,10 +102,6 @@ class SubscriptionRunner(
                 Log.w(TAG, "Subscription ${sub.id} failed", e)
             }
         }
-
-        if (posted > 0) {
-            syncRepository.recomputeLocalLedger()
-        }
         return posted
     }
 }
@@ -123,27 +114,25 @@ class SubscriptionRunner(
  */
 class MarketDataRunner(
     private val firestore: FirestoreStore,
-    private val investmentDao: InvestmentDao,
+    database: YuukaDatabase,
     private val phisix: PhisixClient,
     private val uitf: UitfClient,
     private val yahoo: YahooEtfClient,
-    private val syncRepository: SyncRepository,
 ) {
-    suspend fun runAll(now: Instant = Instant.now(), forceStocks: Boolean = false) {
-        var changed = false
-        runCatching { if (refreshPseStocks(now, forceStocks)) changed = true }
+    private val investmentDao = database.investmentDao()
+    private val runMutex = Mutex()
+
+    suspend fun runAll(now: Instant = Instant.now(), forceStocks: Boolean = false) = runMutex.withLock {
+        runCatching { refreshPseStocks(now, forceStocks) }
             .onFailure { Log.w(TAG, "PSE refresh failed", it) }
-        runCatching { if (backfillHeldStocks(now)) changed = true }
+        runCatching { backfillHeldStocks(now) }
             .onFailure { Log.w(TAG, "PSE backfill failed", it) }
-        runCatching { if (resolveHeldLogos(now)) changed = true }
+        runCatching { resolveHeldLogos(now) }
             .onFailure { Log.w(TAG, "PSE logo lookup failed", it) }
-        runCatching { if (refreshDueUitf(now)) changed = true }
+        runCatching { refreshDueUitf(now) }
             .onFailure { Log.w(TAG, "UITF refresh failed", it) }
-        runCatching { if (refreshStaleEtfs(now)) changed = true }
+        runCatching { refreshStaleEtfs(now) }
             .onFailure { Log.w(TAG, "ETF refresh failed", it) }
-        if (changed) {
-            syncRepository.invalidateSummariesOnly()
-        }
     }
 
     suspend fun refreshPseStocks(now: Instant = Instant.now(), force: Boolean = false): Boolean {

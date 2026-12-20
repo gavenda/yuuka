@@ -35,13 +35,16 @@ fun formatLongDate(date: String): String {
 
 private val TIME_PATTERN = Regex("^\\d{2}:\\d{2}$")
 
-/** `2026-09-15T14:30` -> `2:30 PM`; null when the transaction carries no time of day. */
-fun formatTime(date: String): String? {
+/** Formats [time] as `14:30` when [use24Hour] is true, or `2:30 PM` otherwise. */
+fun formatLocalTime(time: LocalTime, use24Hour: Boolean, locale: Locale = Locale.getDefault()): String =
+    time.format(DateTimeFormatter.ofPattern(if (use24Hour) "HH:mm" else "h:mm a", locale))
+
+/** `2026-09-15T14:30` -> `2:30 PM` or `14:30`; null when the transaction carries no time of day. */
+fun formatTime(date: String, use24Hour: Boolean = false, locale: Locale = Locale.getDefault()): String? {
     if (date.length < 16) return null
     val time = date.substring(11, 16)
     if (!TIME_PATTERN.matches(time)) return null
-    val local = LocalTime.parse(time)
-    return local.format(DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()))
+    return formatLocalTime(LocalTime.parse(time), use24Hour = use24Hour, locale = locale)
 }
 
 /** Yuuka's birthday, 14 March. */

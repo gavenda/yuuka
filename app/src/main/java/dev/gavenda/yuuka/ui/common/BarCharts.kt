@@ -27,14 +27,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -48,10 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import androidx.graphics.shapes.RoundedPolygon
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
-import dev.gavenda.yuuka.domain.AmountVisibility
 import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
 import dev.gavenda.yuuka.domain.DaySeriesEntry
 import dev.gavenda.yuuka.domain.RankableEntry
@@ -61,7 +64,6 @@ import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.dailyAverage
 import dev.gavenda.yuuka.domain.formatLongDate
 import kotlinx.coroutines.flow.first
-import org.koin.compose.koinInject
 
 /**
  * A day-of-month spend chart. Chart.js draws the full web equivalent
@@ -76,7 +78,7 @@ import org.koin.compose.koinInject
  * A month is too many wide bars for a phone, so the plot scrolls sideways (starting at the latest day
  * with spending) while the axis stays put. Tapping a day names it, as hovering does on the web: the
  * selected bar keeps its colour while the others dim, and a tooltip above it gives the date and amount,
- * through [AmountVisibility.displayMoney] so a hidden amount stays hidden. The axis figures are masked
+ * through [displayMoney] so a hidden amount stays hidden. The axis figures are masked
  * with it: they would give the magnitude away just as the amount does.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -85,10 +87,8 @@ fun DailySpendChart(
     days: List<DaySeriesEntry>,
     modifier: Modifier = Modifier,
     currency: String = DEFAULT_CURRENCY,
-    badgeShape: RoundedPolygon = MaterialShapes.Cookie12Sided,
 ) {
-    val visibility = koinInject<AmountVisibility>()
-    val hidden by visibility.hidden.collectAsStateWithLifecycle()
+    val hidden = LocalAmountsHidden.current
     val max = days.maxOfOrNull { it.amount } ?: 0L
     val average = dailyAverage(days)
     val scale = remember(max) { axisScale(max) }
@@ -96,7 +96,7 @@ fun DailySpendChart(
     val month = days.firstOrNull()?.date?.take(7)
 
     val metrics = ChartMetrics(LocalDensity.current, days.size, scale.top)
-    val badge = badgeShape.toShape()
+    val badge = MaterialShapes.Cookie12Sided.toShape()
     val textMeasurer = rememberTextMeasurer()
     val scrollState = rememberScrollState()
     var viewportWidth by remember { mutableIntStateOf(0) }
@@ -124,19 +124,24 @@ fun DailySpendChart(
     // Something that scrolls under the finger is not something to keep a tooltip pinned to.
     LaunchedEffect(scrollState.isScrollInProgress) { if (scrollState.isScrollInProgress) selected = null }
 
-    // Start on the latest day with spending, its bar against the right edge.
+    // Start on the latest day with spending, leaving room past the right-edge fade so the latest bar is crisp.
     val lastSpent = days.indexOfLast { it.amount > 0 }
+    val edgeFadePx = with(LocalDensity.current) { EDGE_FADE_WIDTH.toPx() }
     LaunchedEffect(month, viewportWidth) {
         if (viewportWidth <= 0 || lastSpent < 0) return@LaunchedEffect
         snapshotFlow { scrollState.maxValue }.first { it > 0 }
-        scrollState.scrollTo((metrics.left(lastSpent) + metrics.barWidth + metrics.pad - viewportWidth).toInt().coerceAtLeast(0))
+        val clearance = if (lastSpent < days.lastIndex) edgeFadePx + metrics.pad else metrics.pad
+        scrollState.scrollTo((metrics.left(lastSpent) + metrics.barWidth + clearance - viewportWidth).toInt().coerceAtLeast(0))
     }
 
     val chartDescription = if (average != null) {
-        stringResource(R.string.chart_daily_spend_description, visibility.displayMoney(average, currency))
+        stringResource(R.string.chart_daily_spend_description, displayMoney(average, currency))
     } else {
         stringResource(R.string.dashboard_spending_by_day)
     }
+    val prevDayLabel = stringResource(R.string.cd_previous_day)
+    val nextDayLabel = stringResource(R.string.cd_next_day)
+    val selectedStateText = selectedEntry?.let { "${formatLongDate(it.date)}, ${displayMoney(it.amount, currency)}" }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().height(PLOT_HEIGHT + LABEL_HEIGHT)) {
@@ -147,7 +152,27 @@ fun DailySpendChart(
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .semantics { contentDescription = chartDescription }
+                                .semantics {
+                                    contentDescription = chartDescription
+                                    if (selectedStateText != null) stateDescription = selectedStateText
+                                    if (days.isNotEmpty()) {
+                                        customActions = buildList {
+                                            val currentIndex = selected ?: lastSpent.coerceAtLeast(0)
+                                            if (selected == null || currentIndex > 0) {
+                                                add(CustomAccessibilityAction(prevDayLabel) {
+                                                    selected = if (selected == null) currentIndex else (currentIndex - 1).coerceAtLeast(0)
+                                                    true
+                                                })
+                                            }
+                                            if (selected == null || currentIndex < days.lastIndex) {
+                                                add(CustomAccessibilityAction(nextDayLabel) {
+                                                    selected = if (selected == null) currentIndex else (currentIndex + 1).coerceAtMost(days.lastIndex)
+                                                    true
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
                                 .pointerInput(days.size, scale.top) {
                                 detectTapGestures { offset ->
                                     val index = metrics.indexAt(offset.x)
@@ -245,7 +270,7 @@ fun DailySpendChart(
                                     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                                         Text(formatLongDate(selectedEntry.date), style = MaterialTheme.typography.labelLarge)
                                         Text(
-                                            visibility.displayMoney(selectedEntry.amount, currency),
+                                            displayMoney(selectedEntry.amount, currency),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -255,10 +280,29 @@ fun DailySpendChart(
                         }
                     }
                 }
+                // Subtle edge fades hint that earlier or later days lie off-screen when the plot can scroll.
+                if (scrollState.canScrollBackward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .width(EDGE_FADE_WIDTH)
+                            .fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(colors.secondaryContainer, Color.Transparent))),
+                    )
+                }
+                if (scrollState.canScrollForward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .width(EDGE_FADE_WIDTH)
+                            .fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(Color.Transparent, colors.secondaryContainer))),
+                    )
+                }
             }
 
             // The value axis stays where it is while the plot scrolls behind its own edge.
-            Canvas(modifier = Modifier.width(AXIS_WIDTH).fillMaxHeight()) {
+            Canvas(modifier = Modifier.width(AXIS_WIDTH).fillMaxHeight().clearAndSetSemantics {}) {
                 if (max <= 0) return@Canvas
 
                 val inset = 8.dp.toPx()
@@ -303,6 +347,7 @@ private val PLOT_HEIGHT = 168.dp
 private val LABEL_HEIGHT = 24.dp
 private val AXIS_WIDTH = 44.dp
 private val AXIS_LABEL_CLEARANCE = 14.dp
+private val EDGE_FADE_WIDTH = 12.dp
 
 /** What stands in for an axis figure while amounts are hidden. Shorter than [dev.gavenda.yuuka.domain.MASK]: the axis is narrow. */
 private const val AXIS_MASK = "••"
@@ -337,11 +382,11 @@ private class ChartMetrics(density: Density, private val count: Int, private val
     fun y(value: Long) = plotHeight * (1f - value.toFloat() / top.toFloat())
 
     /**
-     * A bar for [amount], never shorter than it is wide — so it is still a pill — nor, when [highlighted],
-     * shorter than the badge it has to hold.
+     * A bar for [amount]: zero-spend days draw as a low flat stub (distinct in height as well as opacity),
+     * while any positive spend is at least a full pill (or tall enough to hold its badge when highlighted).
      */
     fun barHeight(amount: Long, highlighted: Boolean): Float {
-        if (amount <= 0) return barWidth
+        if (amount <= 0) return barWidth * 0.28f
         val least = if (highlighted) badgeSize + 2 * badgeInset else barWidth
         return maxOf(plotHeight * amount.toFloat() / top.toFloat(), least)
     }
@@ -362,7 +407,6 @@ fun CategoryBarList(
     changes: Map<String, Long>? = null,
     comparedTo: String? = null,
 ) {
-    val visibility = koinInject<AmountVisibility>()
     val total = entries.sumOf { it.actual }
     val max = entries.maxOfOrNull { it.actual } ?: 0L
 
@@ -387,7 +431,7 @@ fun CategoryBarList(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${visibility.displayMoney(entry.actual, currency)} · $share%",
+                        "${displayMoney(entry.actual, currency)} · $share%",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         maxLines = 1,
                         softWrap = false,
@@ -395,7 +439,7 @@ fun CategoryBarList(
                 }
                 LinearProgressIndicator(
                     progress = { fraction },
-                    modifier = Modifier.padding(top = 4.dp).fillMaxWidth().height(8.dp),
+                    modifier = Modifier.padding(top = 4.dp).fillMaxWidth().height(8.dp).clearAndSetSemantics {},
                     color = color,
                     drawStopIndicator = {},
                 )
@@ -404,7 +448,7 @@ fun CategoryBarList(
                     Text(
                         stringResource(
                             if (change > 0) R.string.dashboard_more_than else R.string.dashboard_less_than,
-                            visibility.displayMoney(kotlin.math.abs(change), currency),
+                            displayMoney(kotlin.math.abs(change), currency),
                             comparedTo,
                         ),
                         modifier = Modifier.padding(top = 2.dp).align(Alignment.End),

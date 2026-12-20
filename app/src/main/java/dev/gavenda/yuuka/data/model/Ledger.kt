@@ -1,23 +1,9 @@
 package dev.gavenda.yuuka.data.model
 
-import kotlinx.serialization.Serializable
-
-/** Shapes returned by the yuuka API. Amounts are integer minor units (cents). Mirrors `src/types.ts`. */
-
-@Serializable
-@Suppress("EnumEntryName") // the entry names are the API's wire values
-enum class BudgetMode {
-    fixed,
-    monthly,
-}
-
 /** Per-user preferences. */
-@Serializable
 data class Settings(
     /** The currency every aggregate figure is displayed in. */
     val displayCurrency: String,
-    /** Whether a category's planned amount applies to every month, or is set separately per month. Fixed is the default. */
-    val budgetMode: BudgetMode,
     /** Which account a new transaction opens on. Null falls back to the first active account. */
     val defaultAccountId: String? = null,
     val createdAt: String = "",
@@ -29,7 +15,6 @@ data class Settings(
  * never opens the feature never gets a row, so a missing rule reads the same
  * as this default (disabled, no destination).
  */
-@Serializable
 data class RoundUpRule(
     val enabled: Boolean = false,
     /** Minor-unit multiple to round up to: 1000 (₱10) or 10000 (₱100). */
@@ -42,7 +27,6 @@ data class RoundUpRule(
 )
 
 /** A user-defined account type. Everyone starts with a default set. */
-@Serializable
 data class AccountType(
     val id: String,
     val name: String,
@@ -54,7 +38,6 @@ data class AccountType(
     val updatedAt: String = "",
 )
 
-@Serializable
 data class Account(
     val id: String,
     val name: String,
@@ -77,7 +60,6 @@ data class Account(
 )
 
 /** A user-defined label. Unlike a category it changes no figure — it is only there to read a transaction by. */
-@Serializable
 data class Tag(
     val id: String,
     val name: String,
@@ -94,15 +76,12 @@ data class Tag(
  * What a category is for. [income] and [expense] categorise spending and
  * income; [transfer] categorises movements between the user's own accounts.
  */
-@Serializable
-@Suppress("EnumEntryName") // the entry names are the API's wire values
 enum class CategoryKind {
     income,
     expense,
     transfer,
 }
 
-@Serializable
 data class Category(
     val id: String,
     val name: String,

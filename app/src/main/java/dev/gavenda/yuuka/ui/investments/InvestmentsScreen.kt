@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -16,6 +17,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -26,10 +30,12 @@ import coil3.request.crossfade
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.Security
 import dev.gavenda.yuuka.data.model.Trade
-import dev.gavenda.yuuka.domain.AmountVisibility
 import dev.gavenda.yuuka.domain.Holding
 import dev.gavenda.yuuka.domain.MASK
+import dev.gavenda.yuuka.domain.PALETTE
 import dev.gavenda.yuuka.domain.TradeKinds
+import dev.gavenda.yuuka.domain.formatLocalTime
+import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.formatPrice
 import dev.gavenda.yuuka.domain.formatUnits
 import dev.gavenda.yuuka.domain.isFund
@@ -53,14 +59,20 @@ private const val RECENT_TRADES = 5
 @Composable
 fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Unit, modifier: Modifier = Modifier, viewModel: InvestmentsViewModel = koinViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var trading by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Trade?>(null) }
-    var pendingDelete by remember { mutableStateOf<Trade?>(null) }
-    val switchForm = rememberFormSwitch()
-    // A form standing beside the list closes with the trade it was editing, wherever that was deleted.
-    LaunchedEffect(state.trades) { if (editing?.let { open -> state.trades.none { it.id == open.id } } == true) trading = false }
+    var trading by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> state.trades.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.trades.firstOrNull { it.id == id } }
+    LaunchedEffect(state.trades, state.loaded) {
+        if (!state.loaded) return@LaunchedEffect
+        if (editingId != null && state.trades.none { it.id == editingId }) {
+            editingId = null
+            trading = false
+        }
+        if (pendingDeleteId != null && state.trades.none { it.id == pendingDeleteId }) pendingDeleteId = null
+    }
     val held = state.held
-    val visibility = koinInject<AmountVisibility>()
 
     Scaffold(
         contentWindowInsets = WindowInsets(0),
@@ -70,7 +82,7 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
             ScreenFab(
                 label = stringResource(R.string.investments_new_trade),
                 icon = R.drawable.add_48px,
-                onClick = { switchForm { editing = null; trading = true } },
+                onClick = { editingId = null; trading = true },
             )
         },
     ) { padding ->
@@ -111,7 +123,7 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
                     caption = state.pricesAsOf?.let { asOf ->
                         stringResource(
                             R.string.investments_as_of,
-                            visibility.displayMoney(lead.costBasis, lead.currency),
+                            displayMoney(lead.costBasis, lead.currency),
                             LocalDate.parse(asOf).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)),
                         )
                     },
@@ -124,7 +136,7 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
                         amount = total.marketValue,
                         currency = total.currency,
                         modifier = Modifier.padding(top = 8.dp),
-                        caption = stringResource(R.string.investments_cost_of, visibility.displayMoney(total.costBasis, total.currency)),
+                        caption = stringResource(R.string.investments_cost_of, displayMoney(total.costBasis, total.currency)),
                     )
                 }
             }
@@ -152,6 +164,7 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
                             stringResource(R.string.investments_dividends),
                             state.dividendsThisYear.map { (currency, amount) -> Triple(currency, amount, null) },
                             Modifier.weight(1f).fillMaxHeight(),
+                            tone = MoneyTone.SIGNED,
                         )
                     }
                 }
@@ -163,7 +176,11 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
                     modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 16.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.investments_activity), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Text(
+                        stringResource(R.string.investments_activity),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                    )
                     TextButton(onClick = onOpenActivity) { Text(stringResource(R.string.investments_see_all)) }
                 }
             }
@@ -173,27 +190,28 @@ fun InvestmentsScreen(onOpenHolding: (String) -> Unit, onOpenActivity: () -> Uni
                     trade,
                     positionInGroup(index, recent.lastIndex),
                     currency = state.currencyOf(trade.symbol),
-                    onClick = { switchForm { editing = trade; trading = true } },
-                    onDelete = { pendingDelete = trade },
-                    selected = trading && trade.id == editing?.id,
+                    onClick = { editingId = trade.id; trading = true },
+                    onDelete = { pendingDeleteId = trade.id },
+                    selected = trading && trade.id == editingId,
                     showDate = true,
                 )
             }
         }
     }
 
-    if (trading) key(editing?.id) {
+    if (trading && (editingId == null || editing != null)) key(editing?.id) {
         val target = editing
         TradeForm(
             state = state,
             searchEtfs = viewModel::searchEtfs,
             addSecurity = viewModel::addSecurity,
             onSave = { if (target != null) viewModel.updateTrade(target.id, it) else viewModel.createTrade(it) },
-            onDismiss = { trading = false },
+            onDismiss = { trading = false; editingId = null },
+            onDelete = target?.let { t -> { pendingDeleteId = t.id } },
             editing = target,
         )
     }
-    pendingDelete?.let { DeleteTradeDialog(it, viewModel, onDone = { pendingDelete = null }) }
+    pendingDelete?.let { DeleteTradeDialog(it, viewModel, onDone = { pendingDeleteId = null }) }
 }
 
 /** The holdings under the broker account that holds them, each account with what it comes to. Its cash is on Accounts. */
@@ -206,7 +224,7 @@ private fun LazyListScope.holdingsList(holdings: List<Holding>, securities: Map<
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(first.accountName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(first.accountName, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
                 MoneyText(rows.sumOf { it.marketValue }, currency = first.currency, style = MaterialTheme.typography.titleMedium)
             }
         }
@@ -223,7 +241,12 @@ private fun LazyListScope.holdingsList(holdings: List<Holding>, securities: Map<
 
 /** A gain a currency at a time: each figure in its currency, with the share it is where there is one. */
 @Composable
-private fun GainCard(label: String, figures: List<Triple<String, Long, String?>>, modifier: Modifier = Modifier) {
+private fun GainCard(
+    label: String,
+    figures: List<Triple<String, Long, String?>>,
+    modifier: Modifier = Modifier,
+    tone: MoneyTone = MoneyTone.SIGNED_ALERT,
+) {
     Card(modifier = modifier) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(label.uppercase(), style = MaterialTheme.typography.labelSmall)
@@ -231,8 +254,8 @@ private fun GainCard(label: String, figures: List<Triple<String, Long, String?>>
                 MoneyText(
                     amount,
                     currency = currency,
-                    tone = MoneyTone.SIGNED_ALERT,
-                    explicit = amount != 0L,
+                    tone = tone,
+                    explicit = amount != 0L && tone == MoneyTone.SIGNED_ALERT,
                     style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.padding(top = 6.dp),
                 )
@@ -242,11 +265,12 @@ private fun GainCard(label: String, figures: List<Triple<String, Long, String?>>
     }
 }
 
-/** The colours allocation slices take in turn: the brand's three, then their containers. */
+/** The colours allocation slices take in turn: the brand's three, their containers, then the CVD-safe palette. */
 @Composable
 private fun sliceColors(): List<Color> {
     val scheme = MaterialTheme.colorScheme
-    return listOf(scheme.primary, scheme.secondary, scheme.tertiary, scheme.primaryContainer, scheme.secondaryContainer, scheme.tertiaryContainer)
+    val brand = listOf(scheme.primary, scheme.secondary, scheme.tertiary, scheme.primaryContainer, scheme.secondaryContainer, scheme.tertiaryContainer)
+    return brand + PALETTE.map { harmonisedColor(it.light, scheme.primary) }
 }
 
 /**
@@ -257,7 +281,7 @@ private fun sliceColors(): List<Color> {
 private fun AllocationCard(holdings: List<Holding>, currencies: List<String>, modifier: Modifier = Modifier) {
     Card(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(stringResource(R.string.investments_allocation), style = MaterialTheme.typography.titleLarge)
+            Text(stringResource(R.string.investments_allocation), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             currencies.forEach { currency ->
                 if (currencies.size > 1) {
                     Text(currency, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -275,7 +299,10 @@ private fun AllocationBar(holdings: List<Holding>) {
     val colors = sliceColors()
     run {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(modifier = Modifier.fillMaxWidth().height(16.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(16.dp).clip(CircleShape).clearAndSetSemantics {},
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 bySymbol.forEachIndexed { index, (_, value) ->
                     if (value > 0) Box(Modifier.weight(value.toFloat() / total).fillMaxHeight().background(colors[index % colors.size]))
                 }
@@ -307,7 +334,7 @@ private fun AllocationBar(holdings: List<Holding>) {
 /** A count of shares or units, masked with the amounts: how many someone holds gives the magnitude away as well. */
 @Composable
 internal fun unitsText(units: Long): String {
-    val hidden by koinInject<AmountVisibility>().hidden.collectAsStateWithLifecycle()
+    val hidden = LocalAmountsHidden.current
     return if (hidden) MASK else formatUnits(units)
 }
 
@@ -391,7 +418,7 @@ internal fun StockLogo(symbol: String, name: String, logoUrl: String?) {
 @Composable
 internal fun SymbolBadge(symbol: String, size: Int = 40) {
     Box(
-        modifier = Modifier.size(size.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape),
+        modifier = Modifier.size(size.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -433,10 +460,10 @@ internal fun TradeRow(
     showSymbol: Boolean = true,
     showDate: Boolean = false,
 ) {
-    val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
-    val time = timeOf(trade.occurredOn)?.format(timeFormat)
+    val use24Hour = rememberUse24Hour()
+    val time = timeOf(trade.occurredOn)?.let { formatLocalTime(it, use24Hour) }
     val whenMade = if (showDate) {
-        LocalDate.parse(trade.occurredOn.take(10)).format(DateTimeFormatter.ofPattern("d MMM")) + (time?.let { ", $it" } ?: "")
+        formatLongDate(trade.occurredOn) + (time?.let { ", $it" } ?: "")
     } else {
         time
     }

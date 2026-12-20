@@ -1,7 +1,6 @@
 package dev.gavenda.yuuka.data.remote
 
 import dev.gavenda.yuuka.data.model.EtfMatch
-import dev.gavenda.yuuka.data.remote.dto.ExchangeRate
 import dev.gavenda.yuuka.domain.ETF_PREFIX
 import dev.gavenda.yuuka.domain.EtfExchanges
 import dev.gavenda.yuuka.domain.FUND_PREFIX
@@ -13,7 +12,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.pow
@@ -21,11 +19,17 @@ import kotlin.math.roundToLong
 
 private const val USER_AGENT = "Mozilla/5.0 (compatible; Yuuka)"
 
+/** One unit of the source currency in the destination's, and the day it was published for. */
+data class ExchangeRate(val rate: Double, val date: String, val source: String)
+
 /**
- * Direct on-device FX client mirroring `server/fx.ts`:
+ * Direct on-device FX client:
  * Frankfurter (ECB historical & latest rates) with fallback to open.er-api.com for today.
  */
-class FxClient(private val http: OkHttpClient) {
+class FxClient(
+    private val http: OkHttpClient,
+    private val json: Json,
+) {
     private data class CachedRate(val rate: ExchangeRate, val expiresAtMs: Long)
     private val cache = ConcurrentHashMap<String, CachedRate>()
 
@@ -52,7 +56,7 @@ class FxClient(private val http: OkHttpClient) {
         val req = Request.Builder().url(url).header("Accept", "application/json").build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val body = apiJson.parseToJsonElement(resp.body.string()).jsonObject
+            val body = json.parseToJsonElement(resp.body.string()).jsonObject
             val publishedDate = body["date"]?.jsonPrimitive?.contentOrNull ?: return null
             val rate = body["rates"]?.jsonObject?.get(to)?.jsonPrimitive?.doubleOrNull ?: return null
             return if (rate > 0) ExchangeRate(rate, publishedDate, "ecb") else null
@@ -64,7 +68,7 @@ class FxClient(private val http: OkHttpClient) {
         val req = Request.Builder().url(url).header("Accept", "application/json").build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val body = apiJson.parseToJsonElement(resp.body.string()).jsonObject
+            val body = json.parseToJsonElement(resp.body.string()).jsonObject
             if (body["result"]?.jsonPrimitive?.contentOrNull != "success") return null
             val rate = body["rates"]?.jsonObject?.get(to)?.jsonPrimitive?.doubleOrNull ?: return null
             return if (rate > 0) ExchangeRate(rate, today, "open-er-api") else null
@@ -83,7 +87,10 @@ data class PhisixStockQuote(
  * Direct on-device PSE stock price & logo client mirroring `server/investments.ts`:
  * PHISIX (`stocks.json` + historical closes) and PSE Edge company logo lookup.
  */
-class PhisixClient(private val http: OkHttpClient) {
+class PhisixClient(
+    private val http: OkHttpClient,
+    private val json: Json,
+) {
     companion object {
         private const val PHISIX = "https://phisix-api3.appspot.com"
         private const val PSE_EDGE = "https://edge.pse.com.ph"
@@ -124,7 +131,7 @@ class PhisixClient(private val http: OkHttpClient) {
         val req = Request.Builder().url(url).header("Accept", "application/json").build()
         http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            val root = apiJson.parseToJsonElement(resp.body.string()).jsonObject
+            val root = json.parseToJsonElement(resp.body.string()).jsonObject
             val stocks = root["stocks"]?.jsonArray ?: return null
             return stocks.mapNotNull { elem ->
                 val obj = elem.jsonObject
@@ -278,7 +285,10 @@ data class EtfChartData(
 )
 
 /** Direct on-device Yahoo Finance ETF client mirroring `server/etfs.ts`. */
-class YahooEtfClient(private val http: OkHttpClient) {
+class YahooEtfClient(
+    private val http: OkHttpClient,
+    private val json: Json,
+) {
     companion object {
         private const val YAHOO = "https://query1.finance.yahoo.com"
         private val YAHOO_SYMBOL = Regex("""^[A-Z0-9]{1,6}(?:\.L)?$""")
@@ -374,7 +384,7 @@ class YahooEtfClient(private val http: OkHttpClient) {
         http.newCall(req).execute().use { resp ->
             if (resp.code == 404) return null
             if (!resp.isSuccessful) error("Yahoo Finance answered ${resp.code} for $path.")
-            return apiJson.parseToJsonElement(resp.body.string()).jsonObject
+            return json.parseToJsonElement(resp.body.string()).jsonObject
         }
     }
 }

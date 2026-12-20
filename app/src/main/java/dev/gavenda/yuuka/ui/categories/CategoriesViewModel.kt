@@ -1,7 +1,9 @@
 package dev.gavenda.yuuka.ui.categories
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.Category
 import dev.gavenda.yuuka.data.model.CategoryKind
 import dev.gavenda.yuuka.repository.LedgerRepository
@@ -12,8 +14,8 @@ data class CategoryFamily(val parent: Category, val children: List<Category>)
 
 data class CategorySection(
     val key: String,
-    val title: String,
-    val description: String,
+    @StringRes val titleRes: Int,
+    @StringRes val descriptionRes: Int,
     val kind: CategoryKind,
     val families: List<CategoryFamily>,
 )
@@ -37,22 +39,22 @@ data class CategoriesUiState(val categories: List<Category> = emptyList(), val s
             return listOf(
                 CategorySection(
                     "expense",
-                    "Expense",
-                    "What you spend on.",
+                    R.string.category_kind_expense,
+                    R.string.category_section_expense_desc,
                     CategoryKind.expense,
                     familiesFor { it.kind == CategoryKind.expense },
                 ),
                 CategorySection(
                     "income",
-                    "Income",
-                    "What you earn.",
+                    R.string.category_kind_income,
+                    R.string.category_section_income_desc,
                     CategoryKind.income,
                     familiesFor { it.kind == CategoryKind.income },
                 ),
                 CategorySection(
                     "cashflow",
-                    "Cashflow",
-                    "For transfers between your own accounts.",
+                    R.string.category_kind_cashflow,
+                    R.string.category_section_cashflow_desc,
                     CategoryKind.transfer,
                     familiesFor { it.kind == CategoryKind.transfer },
                 ),
@@ -67,10 +69,6 @@ class CategoriesViewModel(private val ledgerRepository: LedgerRepository) : View
     val uiState: StateFlow<CategoriesUiState> = combine(ledgerRepository.categories, showArchived, ::CategoriesUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CategoriesUiState())
 
-    init {
-        viewModelScope.launch { runCatching { ledgerRepository.refreshCategories() } }
-    }
-
     fun toggleShowArchived() {
         showArchived.value = !showArchived.value
     }
@@ -78,8 +76,9 @@ class CategoriesViewModel(private val ledgerRepository: LedgerRepository) : View
     suspend fun createCategory(name: String, kind: CategoryKind, color: String, parentId: String?) =
         ledgerRepository.createCategory(name, kind, color, parentId)
 
-    /** A child inherits its parent's kind and scope, so only these three fields are ever sent when editing. */
-    suspend fun updateCategory(id: String, name: String, kind: CategoryKind, color: String) = ledgerRepository.updateCategory(id, name, kind, color)
+    /** Updates name, kind (for top-level categories), colour, and parent (for leaf categories). */
+    suspend fun updateCategory(id: String, name: String, kind: CategoryKind, color: String, parentId: String?) =
+        ledgerRepository.updateCategory(id, name, kind, color, parentId = parentId, updateParent = true)
 
     suspend fun setArchived(id: String, archived: Boolean) = ledgerRepository.setCategoryArchived(id, archived)
 

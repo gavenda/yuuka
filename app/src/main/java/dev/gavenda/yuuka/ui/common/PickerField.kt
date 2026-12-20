@@ -40,7 +40,9 @@ fun PickerField(
     placeholder: String? = null,
     supportingText: String? = null,
     enabled: Boolean = true,
-    /** Non-null shows a trailing clear button whenever there is a value to clear. */
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    /** Non-null shows a trailing clear button whenever there is a value to clear (ignored when [trailingIcon] is set). */
     onClear: (() -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -60,10 +62,12 @@ fun PickerField(
         onValueChange = {},
         readOnly = true,
         enabled = enabled,
+        singleLine = true,
         label = { Text(label) },
         placeholder = placeholder?.let { { Text(it) } },
         supportingText = supportingText?.let { { Text(it) } },
-        trailingIcon = if (onClear != null && enabled && value.isNotEmpty()) {
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon ?: if (onClear != null && enabled && value.isNotEmpty()) {
             {
                 IconButton(onClick = onClear) {
                     Icon(painterResource(R.drawable.cancel_48px), contentDescription = stringResource(R.string.cd_clear))

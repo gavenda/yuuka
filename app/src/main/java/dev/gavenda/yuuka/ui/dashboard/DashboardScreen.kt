@@ -9,6 +9,7 @@ import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
@@ -27,14 +28,13 @@ import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.data.model.CategoryKind
 import dev.gavenda.yuuka.domain.*
 import dev.gavenda.yuuka.ui.common.*
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun DashboardScreen(
     onOpenInvestments: () -> Unit,
     onOpenAccounts: () -> Unit = {},
-    onOpenBudget: () -> Unit = {},
+    onOpenBudget: (month: String) -> Unit = {},
     onOpenSubscriptions: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: DashboardViewModel = koinViewModel(),
@@ -46,7 +46,7 @@ fun DashboardScreen(
         onMonthChange = viewModel::setMonth,
         onOpenInvestments = onOpenInvestments,
         onOpenAccounts = onOpenAccounts,
-        onOpenBudget = onOpenBudget,
+        onOpenBudget = { onOpenBudget(state.month) },
         onOpenSubscriptions = onOpenSubscriptions,
     )
 }
@@ -87,7 +87,7 @@ internal fun DashboardScreenContent(
             )
         },
     ) { padding ->
-        if (state.summary == null && state.status == ScreenStatus.Loading) {
+        if (state.summary == null) {
             Box(modifier = Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularWavyProgressIndicator()
             }
@@ -103,11 +103,6 @@ internal fun DashboardScreenContent(
                     .padding(horizontal = horizontalMargin, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(SectionSpacing),
             ) {
-                val error = (state.status as? ScreenStatus.Error)?.message
-                if (error != null) {
-                    Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-                }
-
                 if (twoColumns) {
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                         // A carousel bleeding through the page's padding would scroll into the gap between the columns.
@@ -157,7 +152,6 @@ private fun MonthSection(state: DashboardUiState, edgeBleed: Dp, onOpenBudget: (
     val net = summary?.net ?: 0
     val pace = budgetPace(summary?.categories.orEmpty(), state.month)
     val safe = safeToSpend(pace)
-    val visibility = koinInject<AmountVisibility>()
 
     val rate = savingsRate(net, summary?.income ?: 0)
     val netCaption = when {
@@ -173,7 +167,7 @@ private fun MonthSection(state: DashboardUiState, edgeBleed: Dp, onOpenBudget: (
                 amount = safe.perDay,
                 modifier = Modifier.fillMaxWidth(),
                 currency = state.currency,
-                caption = pluralStringResource(R.plurals.dashboard_safe_to_spend_left, safe.daysLeft, visibility.displayMoney(safe.left, state.currency), safe.daysLeft),
+                caption = pluralStringResource(R.plurals.dashboard_safe_to_spend_left, safe.daysLeft, displayMoney(safe.left, state.currency), safe.daysLeft),
                 hero = true,
                 tone = StatTone.Tertiary,
                 watermark = true,
@@ -226,17 +220,24 @@ private fun AttentionSection(state: DashboardUiState, onOpenBudget: () -> Unit, 
     val upcoming = if (state.month == currentMonth()) stillToPost(state.subscriptions, state.month) else emptyList()
     if (over.isEmpty() && ahead.isEmpty() && upcoming.isEmpty()) return
 
+    val accountCurrencies = state.summary?.accounts.orEmpty().associate { it.id to it.currency }
     DashboardSection(stringResource(R.string.dashboard_section_attention)) {
         if (over.isNotEmpty()) OverBudgetCard(over, state.currency, onOpen = onOpenBudget)
         if (ahead.isNotEmpty() && pace?.day != null) AheadOfPaceCard(ahead, pace.day, pace.days, state.currency, onOpen = onOpenBudget)
-        if (upcoming.isNotEmpty()) StillToPostCard(upcoming, state.currency, onOpen = onOpenSubscriptions)
+        if (upcoming.isNotEmpty()) {
+            StillToPostCard(
+                upcoming,
+                state.currency,
+                currencyOf = { accountCurrencies[it] ?: state.currency },
+                onOpen = onOpenSubscriptions,
+            )
+        }
     }
 }
 
 /** Where the month's money went, day by day, by category and by payee, and where it came from. */
 @Composable
 private fun BreakdownSection(state: DashboardUiState) {
-    val visibility = koinInject<AmountVisibility>()
     val categories = state.summary?.categories.orEmpty()
 
     DashboardSection(stringResource(R.string.dashboard_section_breakdown)) {
@@ -248,7 +249,7 @@ private fun BreakdownSection(state: DashboardUiState) {
             ),
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
-                Text(stringResource(R.string.dashboard_spending_by_day), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.dashboard_spending_by_day), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                 val series = monthSeries(state.month, state.summary?.dailySpend.orEmpty())
                 val total = series.sumOf { it.amount }
                 val spentDays = series.count { it.amount > 0 }
@@ -256,7 +257,7 @@ private fun BreakdownSection(state: DashboardUiState) {
                     Text(
                         stringResource(
                             R.string.dashboard_spend_summary,
-                            visibility.displayMoney(total, state.currency),
+                            displayMoney(total, state.currency),
                             pluralStringResource(R.plurals.days_count, spentDays, spentDays),
                         ),
                         style = MaterialTheme.typography.bodySmall,
@@ -270,7 +271,7 @@ private fun BreakdownSection(state: DashboardUiState) {
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(20.dp)) {
-                Text(stringResource(R.string.dashboard_where_money_went), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.dashboard_where_money_went), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                 val entries = rankAndFold(categories.filter { it.kind == CategoryKind.expense }, 8)
                 if (entries.isEmpty()) {
                     Text(
@@ -298,7 +299,7 @@ private fun BreakdownSection(state: DashboardUiState) {
         if (sources.size >= 2) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    Text(stringResource(R.string.dashboard_where_money_came_from), style = MaterialTheme.typography.titleLarge)
+                    Text(stringResource(R.string.dashboard_where_money_came_from), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                     CategoryBarList(sources, modifier = Modifier.padding(top = 12.dp), currency = state.currency)
                 }
             }
@@ -309,12 +310,15 @@ private fun BreakdownSection(state: DashboardUiState) {
 /** Where things stand beyond the month: net worth and how it has moved, the months before, the holdings and the accounts. */
 @Composable
 private fun OverallSection(state: DashboardUiState, onOpenInvestments: () -> Unit, onOpenAccounts: () -> Unit) {
+    val accounts = state.summary?.accounts.orEmpty()
+    val hasMixedCurrencies = mixedCurrencies(accounts)
     DashboardSection(stringResource(R.string.dashboard_section_overall)) {
         StatCard(
             label = stringResource(R.string.net_worth),
             amount = state.summary?.netWorth ?: 0,
             modifier = Modifier.fillMaxWidth(),
             currency = state.currency,
+            caption = if (hasMixedCurrencies) stringResource(R.string.dashboard_mixed_currencies) else null,
         )
 
         // The months up to the one on show; the bars take the last six, which is as many pairs as a phone holds.
@@ -325,8 +329,8 @@ private fun OverallSection(state: DashboardUiState, onOpenInvestments: () -> Uni
 
         state.investments?.let { InvestmentsCard(it, onOpen = onOpenInvestments) }
 
-        val groups = accountGroups(state.summary?.accounts.orEmpty())
-        if (groups.isNotEmpty()) AccountsCard(groups, mixedCurrencies(state.summary?.accounts.orEmpty()), onOpen = onOpenAccounts)
+        val groups = accountGroups(accounts)
+        if (groups.isNotEmpty()) AccountsCard(groups, hasMixedCurrencies, onOpen = onOpenAccounts)
     }
 }
 

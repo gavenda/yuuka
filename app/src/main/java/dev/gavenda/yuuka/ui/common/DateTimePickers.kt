@@ -10,7 +10,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
+import dev.gavenda.yuuka.domain.AppPreferences
+import dev.gavenda.yuuka.domain.TimePickerInputMode
+import dev.gavenda.yuuka.domain.resolveUse24Hour
+import org.koin.compose.koinInject
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -58,20 +63,32 @@ fun YuukaDatePickerDialog(
     }
 }
 
+/** Whether times and the Material 3 time picker should use 24-hour format on this device. */
+@Composable
+fun rememberUse24Hour(preferences: AppPreferences = koinInject()): Boolean {
+    val mode by preferences.timeFormatMode.collectAsStateWithLifecycle()
+    val system24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    return resolveUse24Hour(mode, system24Hour)
+}
+
 /**
  * The expressive ("vibrant") time picker: scrolling hour and minute columns, with a
- * toggle to type the time in instead.
+ * toggle to type the time in instead. Follows the user's time format preference
+ * (System, 12-hour, or 24-hour) across both scroll and keyboard input modes.
  */
 @Composable
 fun YuukaTimePickerDialog(
     initial: LocalTime,
     onDismiss: () -> Unit,
     onPicked: (LocalTime) -> Unit,
+    preferences: AppPreferences = koinInject(),
 ) {
-    val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+    val is24Hour = rememberUse24Hour(preferences)
+    val inputMode by preferences.timePickerInputMode.collectAsStateWithLifecycle()
     val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = is24Hour)
     // A Boolean rather than the mode itself: TimePickerDisplayMode is a value class, which cannot be saved in a Bundle.
-    var typing by rememberSaveable { mutableStateOf(false) }
+    val defaultTyping = inputMode == TimePickerInputMode.input
+    var typing by rememberSaveable(defaultTyping) { mutableStateOf(defaultTyping) }
     val displayMode = if (typing) TimePickerDisplayMode.Input else TimePickerDisplayMode.Scroll
 
     VibrantTimePickerDialog(

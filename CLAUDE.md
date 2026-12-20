@@ -119,17 +119,7 @@ subcategories with it, on the server and in both apps' caches alike; a subcatego
 category column, which makes "the main or the sub, never both" true by
 construction rather than by validation.
 
-- **A budget's month is a per-user mode, not a per-budget choice**: The budget mode
-is `'fixed'` (the default) or `'monthly'`, set from Settings. A fixed budget
-answers every month's summary with the same planned figure; a monthly one
-belongs to the month it was set for. Switching modes doesn't move data between
-the two, it just changes which stored budgets future reads and writes land on,
-and a category can never carry two plans at once. A budget's `month` in API
-responses is `null` when it is fixed, since it no longer belongs to one.
-Planned income (`/api/income-plan`) follows the same mode: it is what a
-percentage-based budget is a share of, so it would be inconsistent for it to stay
-per-month while the budgets built on it go fixed. How the mode is stored and
-resolved is in [webapp/CLAUDE.md](webapp/CLAUDE.md).
+- **Budgets and planned income are always fixed**: Every category carries at most one plan (a fixed amount or a percentage of planned income), and the user carries one planned income record. Both apply to every month's summary until changed again — there is no per-month budgeting mode or `month` field on budgets or income plans.
 
 - **Tags are labels beside the category, never instead of it**: A user manages
 their own tags (a name and a palette colour, unique per user whatever the case)
@@ -234,9 +224,9 @@ the repository, and nothing the script writes is edited by hand.
 
 ## Sync & Backend (Firebase Spark)
 
-- **Room + Cloud Firestore (Spark free tier)**: Room (`YuukaDatabase`) is the local reactive engine for every screen and computes all derived aggregates (`domain/LedgerEngine.kt` — account balances, running balances, tag totals, monthly `Summary`, 12-month `Trend`) locally and offline. Cloud Firestore (`data/remote/FirestoreStore.kt`) is the cloud source of truth under `users/{uid}/...` with strict owner-only security rules (`firestore.rules`).
-- **Spark quota efficiency**: User ledger collections (`accountTypes`, `accounts`, `categories`, `tags`, `transfers`, `transactions`, `budgets`, `incomePlans`, `subscriptions`, `payees`, `trades`) live under `users/{uid}/...` with `tagIds` embedded on each transaction document. Market data is packed into `users/{uid}/market/{stocks,funds,etfs,fundProviders}` and `users/{uid}/priceHistory/{symbol}` so syncing 600+ securities and 17k+ price points takes only a handful of reads.
-- **Offline-first writes**: Every mutation updates Room synchronously and commits to Firestore asynchronously via `FirestoreStore.commitAsync` (using Firestore's built-in offline persistence queue). `FirestoreStore.pendingWrites` tracks writes awaiting server acknowledgement.
+- **Room + Cloud Firestore (Spark free tier)**: Normalized Room (`YuukaDatabase`) is the local reactive store for every screen; repositories derive display names, account balances, running balances, tag totals, monthly `Summary`, and 12-month `Trend` reactively via `combine(...)` Flows backed by `domain/LedgerEngine.kt` locally and offline. Cloud Firestore (`data/remote/FirestoreStore.kt`) is the cloud source of truth under `users/{uid}/...` with strict owner-only security rules (`firestore.rules`).
+- **Spark quota efficiency**: User ledger collections (`accountTypes`, `accounts`, `categories`, `tags`, `transactions`, `budgets`, `incomePlans`, `subscriptions`, `payees`, `trades`) live under `users/{uid}/...` with `tagIds` embedded on each transaction document and unified `occurredOn` timestamps. Market data is packed into `users/{uid}/market/{stocks,funds,etfs,fundProviders}` and `users/{uid}/priceHistory/{symbol}` so syncing 600+ securities and 17k+ price points takes only a handful of reads.
+- **Offline-first writes**: Every mutation updates Room synchronously and commits to Firestore asynchronously via `FirestoreStore.commitAsync` (writing directly into Firestore's built-in offline persistence queue without blocking on server ACK). `FirestoreStore.pendingWrites` tracks writes awaiting server acknowledgement.
 - **On-device background jobs (`sync/BackgroundJobs.kt`, `data/remote/MarketClients.kt`)**: Replaces server crons without requiring Firebase Blaze/Cloud Functions. `SubscriptionRunner` posts due monthly subscriptions idempotently using deterministic `Ids.stable`, `FxClient` fetches rates from Frankfurter / `open.er-api.com`, and `MarketDataRunner` fetches PSE closes/logos (PHISIX + PSE Edge), UITF NAVPUs (`uitf.com.ph`), and ETF quotes (Yahoo Finance) on launch and via a periodic `BackgroundSyncWorker` (WorkManager).
 
 ## Updates
@@ -245,4 +235,4 @@ the repository, and nothing the script writes is edited by hand.
 
 ## Provisioning
 
-Signing in for the first time with a new Firebase Auth UID provisions default account types, default categories (including system categories `investments` and `investment_income`), and initial settings in `FirestoreStore.pullAll()` using deterministic IDs (`LedgerEngine.defaultProvision`).
+Signing in for the first time with a new Firebase Auth UID provisions default account types, default categories (including system categories `investments` and `investment_income`), and initial settings in `FirestoreStore.pullAll()` using deterministic IDs.

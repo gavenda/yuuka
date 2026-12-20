@@ -15,6 +15,13 @@ import kotlin.math.roundToInt
 /** The currency used when none is known. */
 const val DEFAULT_CURRENCY = "PHP"
 
+/** What stands in for a figure while amounts are hidden. */
+const val MASK = "••••"
+
+private val NUMERIC_RUN = Regex("[0-9][0-9.,]*")
+private val WHITESPACE_UNDERSCORE = Regex("[\\s_]")
+private val RATE_PATTERN = Regex("^\\d*\\.?\\d+$|^\\d+\\.$")
+
 /**
  * Formats minor units as a localised currency string, e.g. `-4599` -> `-₱45.99`.
  *
@@ -33,6 +40,14 @@ fun formatMoney(minor: Long, currency: String = DEFAULT_CURRENCY): String {
     } catch (_: IllegalArgumentException) {
         "${formatAmount(minor)} $currency".trim()
     }
+}
+
+/** [formatMoney], with the digits replaced by [MASK] when [hidden] is true. */
+fun maskMoney(minor: Long, currency: String = DEFAULT_CURRENCY, hidden: Boolean): String {
+    val formatted = formatMoney(minor, currency)
+    if (!hidden) return formatted
+    val match = NUMERIC_RUN.find(formatted)
+    return if (match == null) formatted else formatted.replaceRange(match.range, MASK)
 }
 
 /** The currency's symbol alone, e.g. `"PHP"` -> `"₱"`, for an input field's prefix affix. */
@@ -54,7 +69,7 @@ fun currencyName(currency: String = DEFAULT_CURRENCY): String {
 }
 
 /** Formats without the currency symbol, for tables that label the currency once. */
-fun formatAmount(minor: Long): String {
+private fun formatAmount(minor: Long): String {
     val format = NumberFormat.getNumberInstance(Locale.getDefault())
     format.minimumFractionDigits = 2
     format.maximumFractionDigits = 2
@@ -73,12 +88,43 @@ fun toDecimalString(minor: Long): String {
 private val MONEY_PATTERN = Regex("^(-)?(\\d*)(?:\\.(\\d{1,2}))?$")
 
 /**
+ * Normalises whitespace, underscores, thousands separators, and locale decimal commas into a standard `.` decimal string.
+ *
+ * - Both `,` and `.` present: whichever appears last is the decimal separator (`1.234,56` -> `1234.56`, `1,234.56` -> `1234.56`).
+ * - Only `,` present: a single comma followed by digits that aren't a 3-digit thousands group (e.g. `12,50`, `,50`, `63,7796`)
+ *   is treated as a decimal separator (`12.50`); otherwise commas are stripped as thousands separators (`1,000`, `1,234,567`).
+ */
+private fun normaliseDecimalInput(input: String, maxFractionDigits: Int? = null): String {
+    val cleaned = input.trim().replace(WHITESPACE_UNDERSCORE, "")
+    val hasComma = ',' in cleaned
+    val hasDot = '.' in cleaned
+    return when {
+        hasComma && hasDot -> {
+            if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+                cleaned.replace(".", "").replace(',', '.')
+            } else {
+                cleaned.replace(",", "")
+            }
+        }
+        hasComma -> {
+            val commaCount = cleaned.count { it == ',' }
+            val after = cleaned.substringAfter(',')
+            val beforeDigits = cleaned.substringBefore(',').removePrefix("-")
+            val looksLikeThousands = beforeDigits.isNotEmpty() && after.length == 3
+            val isDecimalComma = commaCount == 1 && !looksLikeThousands && (maxFractionDigits == null || after.length in 1..maxFractionDigits)
+            if (isDecimalComma) cleaned.replace(',', '.') else cleaned.replace(",", "")
+        }
+        else -> cleaned
+    }
+}
+
+/**
  * Parses a decimal string into minor units, or returns null if it is not a
  * number. Splitting on the decimal point rather than multiplying by 100 avoids
  * the float rounding that turns 45.99 into 4598.999…
  */
 fun parseMoney(input: String): Long? {
-    val normalised = input.trim().replace(Regex("[\\s,_]"), "")
+    val normalised = normaliseDecimalInput(input, maxFractionDigits = 2)
     if (normalised.isEmpty()) return null
 
     val match = MONEY_PATTERN.matchEntire(normalised) ?: return null
@@ -129,8 +175,25 @@ fun formatRate(rate: Double): String =
 
 /** Parses a typed rate into a positive number, or null when it is not one. */
 fun parseRate(input: String): Double? {
-    val normalised = input.trim().replace(Regex("[\\s,_]"), "")
-    if (!Regex("^\\d*\\.?\\d+$|^\\d+\\.$").matches(normalised)) return null
+    val normalised = normaliseDecimalInput(input)
+    if (!RATE_PATTERN.matches(normalised)) return null
     val value = normalised.toDoubleOrNull() ?: return null
     return if (value.isFinite() && value > 0) value else null
 }
+
+/** Synthetic payee for Save the Change round-ups; never taught to payee history. */
+const val ROUND_UP_PAYEE = "Save the Change"
+
+/**
+ * What "Save the Change" moves for an expense: the gap up to the next multiple of [roundTo],
+ * or 0 if [amount] is non-negative or already an exact multiple.
+ */
+fun roundUpFor(amount: Long, roundTo: Long): Long {
+    if (amount >= 0 || roundTo <= 0) return 0
+    val remainder = (-amount) % roundTo
+    return if (remainder == 0L) 0 else roundTo - remainder
+}
+
+/** A transfer's default display name when none was typed. */
+fun transferName(fromAccountName: String?, toAccountName: String?): String =
+    "${fromAccountName ?: "—"} → ${toAccountName ?: "—"}"

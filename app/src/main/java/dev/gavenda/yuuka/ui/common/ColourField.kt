@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -30,15 +29,34 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.domain.PALETTE
+import dev.gavenda.yuuka.domain.PaletteSlot
 import dev.gavenda.yuuka.domain.isHexColour
 
-/** Where a custom colour starts, and what the wheel shows while the typed hex is not one yet. */
+/** Extra curated swatches offered alongside the hex input when opting out of the primary 8-color palette. */
+private val EXTRA_SWATCHES = listOf(
+    PaletteSlot("Crimson", "#be123c"),
+    PaletteSlot("Coral", "#f97316"),
+    PaletteSlot("Amber", "#d97706"),
+    PaletteSlot("Gold", "#ca8a04"),
+    PaletteSlot("Lime", "#65a30d"),
+    PaletteSlot("Emerald", "#059669"),
+    PaletteSlot("Teal", "#0d9488"),
+    PaletteSlot("Cyan", "#0891b2"),
+    PaletteSlot("Sky", "#0284c7"),
+    PaletteSlot("Indigo", "#4f46e5"),
+    PaletteSlot("Purple", "#7c3aed"),
+    PaletteSlot("Orchid", "#c026d3"),
+    PaletteSlot("Rose", "#e11d48"),
+    PaletteSlot("Brown", "#92400e"),
+    PaletteSlot("Slate", "#64748b"),
+    PaletteSlot("Charcoal", "#334155"),
+)
+
 private const val CUSTOM_START = "#64748b"
 
 /**
- * A tag's or a category's colour (`ColourField.vue` on the web): the validated palette as a row of swatches,
- * then a ninth, custom slot. Picking that one opts out of the palette's colour-vision-deficiency guarantee,
- * so it stays a deliberate extra step — a wheel and a hex field — rather than a slot in the same row.
+ * Color selector for tags and categories: the primary 8-color palette as a row of swatches plus
+ * a custom slot that expands into additional curated swatches and an exact `#RRGGBB` hex field.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -54,23 +72,12 @@ fun ColourField(color: String, onColorChange: (String) -> Unit, field: FieldStat
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         PALETTE.forEach { slot ->
-            val selected = color.equals(slot.light, ignoreCase = true)
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .semantics { contentDescription = slot.name }
-                    .selectable(selected = selected, role = Role.RadioButton) { onColorChange(slot.light) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(colorFromHex(slot.light))
-                        .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier),
-                )
-            }
+            ColorSwatch(
+                label = slot.name,
+                color = colorFromHex(slot.light),
+                selected = color.equals(slot.light, ignoreCase = true),
+                onClick = { onColorChange(slot.light) },
+            )
         }
 
         Box(
@@ -105,11 +112,20 @@ fun ColourField(color: String, onColorChange: (String) -> Unit, field: FieldStat
     }
 
     if (isCustomColor) {
-        ColorWheelPicker(
-            color = colorFromHex(if (isValidColor) color else CUSTOM_START),
-            onColorChange = { picked -> onColorChange(picked.toHexString()) },
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            EXTRA_SWATCHES.forEach { slot ->
+                ColorSwatch(
+                    label = slot.name,
+                    color = colorFromHex(slot.light),
+                    selected = color.equals(slot.light, ignoreCase = true),
+                    onClick = { onColorChange(slot.light) },
+                )
+            }
+        }
 
         YuukaTextField(
             value = color,
@@ -123,7 +139,25 @@ fun ColourField(color: String, onColorChange: (String) -> Unit, field: FieldStat
 }
 
 @Composable
+private fun ColorSwatch(label: String, color: Color, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .semantics { contentDescription = label }
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(color)
+                .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier),
+        )
+    }
+}
+
+@Composable
 private fun colorFromHex(hex: String): Color =
     runCatching { Color(hex.toColorInt()) }.getOrDefault(MaterialTheme.colorScheme.onSurfaceVariant)
-
-private fun Color.toHexString(): String = String.format("#%06X", 0xFFFFFF and toArgb())

@@ -1,13 +1,9 @@
 package dev.gavenda.yuuka.data.model
 
-import kotlinx.serialization.Serializable
-
 /**
- * A PSE stock at its latest close, a UITF at its latest NAVPU, or an ETF someone has looked up at its latest close,
- * as `GET /api/securities` answers it. Market data, shared by everyone. [price] is in ten-thousandths of
- * [currency]: the PSE's smallest tick is ₱0.0001, and a NAVPU is quoted to four decimals.
+ * A PSE stock at its latest close, a UITF at its latest NAVPU, or an ETF someone has looked up at its latest close.
+ * [price] is in ten-thousandths of [currency]: the PSE's smallest tick is ₱0.0001, and a NAVPU is quoted to four decimals.
  */
-@Serializable
 data class Security(
     val symbol: String,
     val name: String,
@@ -36,15 +32,13 @@ object SecurityKinds {
     const val ETF = "etf"
 }
 
-/** An ETF a search on Yahoo Finance found (`GET /api/securities/search`), not yet kept: looking it up adds it. */
-@Serializable
+/** An ETF a search on Yahoo Finance found, not yet kept: looking it up adds it. */
 data class EtfMatch(val symbol: String, val name: String, val exchange: String)
 
 /**
  * A buy, a sell or a cash dividend — for a fund, a subscription, a redemption or a distribution — and the cash it
- * moved in its account (`GET /api/trades`).
+ * moved in its account.
  */
-@Serializable
 data class Trade(
     val id: String,
     val accountId: String,
@@ -70,5 +64,4 @@ data class Trade(
 )
 
 /** One trading day's close, in ten-thousandths of a peso. */
-@Serializable
 data class PricePoint(val day: String, val close: Long)

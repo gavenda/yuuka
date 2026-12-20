@@ -19,12 +19,30 @@
     <string name="action_no_go_back">No, go back</string>
     <string name="action_add">Add</string>
     <string name="action_try_again">Try again</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_delete_transaction">Delete transaction</string>
+    <string name="action_delete_transfer">Delete transfer</string>
+    <string name="investments_delete_trade">Delete trade</string>
+    <string name="budget_near_limit">Near limit</string>
+    <string name="cd_to">to</string>
+    <string name="cd_previous_day">Previous day</string>
+    <string name="cd_next_day">Next day</string>
+    <string name="cd_previous_month">Previous month</string>
+    <string name="cd_next_month">Next month</string>
+    <string name="cd_filter_active_count">%1$s, %2$d active</string>
+    <string name="label_rate_pair">Rate (1 %1$s in %2$s)</string>
+    <string name="action_retry_rate">Retry lookup</string>
+    <string name="investments_chart_high">High %1$s</string>
+    <string name="investments_chart_low">Low %1$s</string>
+    <string name="action_check_updates">Check for updates</string>
+    <string name="update_up_to_date">You\'re on the latest version.</string>
+    <string name="update_check_failed">Couldn\'t check for updates. Try again when you\'re online.</string>
     <string name="action_this_month">This month</string>
     <string name="action_open_settings">Open settings</string>
     <string name="month_picker_title">Choose month</string>
     <string name="action_clear_filters">Clear filters</string>
     <string name="action_swap_accounts">Swap accounts</string>
-    <string name="action_log_in">Log in</string>
+    <string name="action_log_in">Sign in</string>
     <string name="action_sign_out">Sign out</string>
     <string name="sign_out_confirm_title">Sign out?</string>
     <string name="sign_out_body">You will need to sign in again to see your ledger on this device.</string>
@@ -61,6 +79,9 @@
     <string name="category_kind_cashflow">Cashflow</string>
     <string name="category_kind_transfer">Transfer</string>
     <string name="category_uncategorized">Uncategorized</string>
+    <string name="category_section_expense_desc">What you spend on.</string>
+    <string name="category_section_income_desc">What you earn.</string>
+    <string name="category_section_cashflow_desc">For transfers between your own accounts.</string>
 
     <!-- Shared stats -->
     <string name="net_worth">Net worth</string>
@@ -75,8 +96,6 @@
 
     <!-- Content descriptions -->
     <string name="cd_menu">Menu</string>
-    <string name="cd_expand_navigation">Expand navigation</string>
-    <string name="cd_collapse_navigation">Collapse navigation</string>
     <string name="nav_group_insights">Insights</string>
     <string name="nav_group_automations">Automations</string>
     <string name="nav_group_organize">Organize</string>
@@ -87,8 +106,6 @@
     <string name="cd_previous_year">Previous year</string>
     <string name="cd_next_year">Next year</string>
     <string name="cd_current_month">Current month</string>
-    <string name="cd_color_wheel">Hue and saturation</string>
-    <string name="cd_brightness">Brightness</string>
     <string name="cd_edit_planned_income">Edit planned income</string>
     <string name="cd_close_actions">Close actions</string>
     <string name="cd_account">Account</string>
@@ -120,8 +137,6 @@
     <string name="dashboard_saved_share">Saved %1$d%% of income</string>
     <string name="dashboard_set_aside">Set aside</string>
     <string name="dashboard_overspent">Overspent</string>
-    <string name="dashboard_budget_remaining">Budget remaining</string>
-    <string name="dashboard_across_budgeted_categories">Across budgeted categories</string>
     <string name="dashboard_over_budget">Over budget</string>
     <string name="dashboard_spent_of_planned">%1$s of %2$s planned</string>
     <string name="dashboard_against_plan">Against the plan</string>
@@ -170,8 +185,6 @@
     <string name="dashboard_largest_holdings">Largest holdings</string>
     <string name="dashboard_prices_as_of">Closing prices of %1$s</string>
     <string name="dashboard_mixed_currencies">Net worth adds these as they stand. Currencies are not converted.</string>
-    <string name="dashboard_needs_attention">I\'ll need an explanation.</string>
-    <string name="dashboard_nothing_overspent">Every budget within its limit.</string>
     <string name="chart_average_per_day">Daily average</string>
     <string name="chart_at_or_above_average">At or above average</string>
     <string name="chart_daily_spend_description">Daily spending chart. Daily average %1$s.</string>
@@ -221,6 +234,9 @@
     <string name="amount_over">%1$s over</string>
     <string name="amount_left">%1$s left</string>
     <string name="placeholder_percent_zero">0</string>
+    <string name="budget_income_saved">Planned income updated</string>
+    <string name="budget_saved">Budget updated</string>
+    <string name="budget_cleared">Budget cleared</string>
 
     <!-- Categories screen -->
     <string name="new_category">New category</string>
@@ -237,12 +253,11 @@
     <string name="custom_colour">Custom colour</string>
     <string name="custom_colour_hex">Custom colour (hex)</string>
     <string name="placeholder_hex_sample">#64748b</string>
-    <string name="hex_colour_hint">Enter a 6-digit hex colour, e.g. #64748b</string>
+    <string name="hex_colour_hint">Enter a 6-digit hex colour, e.g. #64748b.</string>
     <string name="cd_add_sub_to">Add a subcategory to %1$s</string>
 
     <!-- Tags -->
     <string name="label_tags">Tags</string>
-    <string name="tags_description">Labels to put on a transaction, shown beside its notes.</string>
     <string name="no_tags_yet">No tags yet</string>
     <string name="tags_empty_title">No tags yet</string>
     <string name="tags_empty_description">Add one and put it on a transaction. I\'ll find it again for you later.</string>
@@ -253,12 +268,17 @@
     <string name="tag_added">Tag added</string>
     <string name="tag_updated">Tag updated</string>
     <string name="tag_deleted">Tag deleted</string>
+    <string name="delete_category_body">Transactions and subscriptions using it will become uncategorized, and any budgets on it will be removed. This cannot be undone.</string>
+    <plurals name="delete_category_with_subs_body">
+        <item quantity="one">Its %1$d subcategory and any budgets on them will also be removed. Transactions and subscriptions using them will become uncategorized. This cannot be undone.</item>
+        <item quantity="other">Its %1$d subcategories and any budgets on them will also be removed. Transactions and subscriptions using them will become uncategorized. This cannot be undone.</item>
+    </plurals>
+    <string name="delete_tag_body">This tag will be removed from every transaction wearing it; the transactions themselves stay. This cannot be undone.</string>
     <string name="nested_under">Nested under: %1$s</string>
     <string name="label_parent_category">Parent category</string>
     <string name="parent_category_none">None (top-level)</string>
     <string name="search_categories">Search categories…</string>
     <string name="no_category_matches">No category matches “%1$s”.</string>
-    <string name="category_frequent">Frequent</string>
 
     <!-- Accounts screen -->
     <string name="account_form_line">Tell me what it holds, and I\'ll count from there.</string>
@@ -273,7 +293,7 @@
     <string name="account_archived">Account archived</string>
     <string name="account_updated">Account updated</string>
     <string name="account_added">Account added</string>
-    <string name="delete_confirm_title">Delete \"%1$s\"?</string>
+    <string name="delete_confirm_title">Delete “%1$s”?</string>
     <string name="account_deleted">Account deleted</string>
     <string name="could_not_delete_account">Couldn\'t delete the account. Give it another try?</string>
     <string name="delete_account_body">The account and any subscriptions that post to it will be removed. This cannot be undone.</string>
@@ -318,36 +338,36 @@
     <string name="error_balance_unchanged">That is already the current balance.</string>
     <string name="save_adjustment">Save adjustment</string>
     <string name="balance_adjusted">Balance corrected. The books agree again.</string>
-    <string name="could_not_adjust_balance">Couldn\'t adjust the balance. Give it another try?</string>
 
     <!-- Settings screen -->
     <string name="settings_section_currency">Currency</string>
     <string name="settings_section_appearance">Appearance</string>
-    <string name="settings_section_budgeting">Budgeting</string>
     <string name="settings_section_accounts">Accounts</string>
     <string name="settings_section_transactions">Transactions</string>
     <string name="settings_display_mode_title">Display mode</string>
-    <string name="settings_display_mode_subtitle">Change how the application looks</string>
-    <string name="settings_budget_mode_title">Mode</string>
-    <string name="settings_budget_mode_subtitle">Choose whether you budget monthly or not</string>
+    <string name="settings_display_mode_subtitle">Light, dark, or match your device</string>
+    <string name="settings_time_format_title">Time format</string>
+    <string name="settings_time_format_subtitle">Clock style for times and the time picker</string>
+    <string name="time_format_system">System</string>
+    <string name="time_format_12h">12-hour</string>
+    <string name="time_format_24h">24-hour</string>
+    <string name="settings_time_picker_input_title">Time picker</string>
+    <string name="settings_time_picker_input_subtitle">Default way to enter a time</string>
+    <string name="time_picker_scroll">Scroll</string>
+    <string name="time_picker_keyboard">Keyboard</string>
     <string name="settings_search_currency_placeholder">Search currency name or code…</string>
     <string name="settings_no_currency_matches">No currency matches “%1$s”.</string>
     <string name="settings_select_default_account">Select default account</string>
     <string name="display_currency">Display currency</string>
     <string name="display_currency_hint">What every total is counted in.</string>
-    <string name="preview_label">Preview</string>
+    <string name="display_currency_updated">Display currency updated</string>
     <string name="currency_hint_3letter">Use a 3-letter currency code, such as PHP.</string>
-    <string name="appearance">Appearance</string>
-    <string name="theme_system">System</string>
+    <string name="theme_system">Auto</string>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
-    <string name="budget_mode_label">Budget mode</string>
-    <string name="budget_mode_monthly">Monthly</string>
-    <string name="budget_mode_fixed_hint">A category\'s planned amount applies to every month, until changed again.</string>
-    <string name="budget_mode_monthly_hint">Each month keeps its own planned amount, set separately.</string>
+    <string name="budget_fixed_hint">A category\'s planned amount applies to every month, until changed again.</string>
     <string name="default_account">Default account</string>
     <string name="first_active_account">First active account</string>
-    <string name="could_not_save_setting">Couldn\'t save that. Give it another try?</string>
     <!-- About, the foot of Settings. The first two are Yuuka speaking; the last two are about her. -->
     <string name="about_line">I\'ll keep your books balanced and every coin on record.</string>
     <string name="about_birthday">It\'s my birthday today. A month within budget would be present enough.</string>
@@ -365,7 +385,7 @@
     <string name="save_the_change_section_category">Category</string>
     <string name="save_the_change_round_to_subtitle">How far each purchase is rounded up</string>
     <string name="save_the_change_example">Example: %1$s purchase rounds up to %2$s (+%3$s saved).</string>
-    <string name="save_the_change_no_sources_hint">Pick at least one account below for purchases to start rounding up.</string>
+    <string name="save_the_change_no_sources_hint">Pick at least one account above for purchases to start rounding up.</string>
     <string name="save_the_change_enabled">Round up purchases</string>
     <string name="save_the_change_description">Small amounts add up</string>
     <string name="save_the_change_accounts_hint">A purchase on the destination account itself never rounds up.</string>
@@ -381,8 +401,6 @@
     <string name="round_to_hundred">₱100</string>
     <string name="destination_account">Destination account</string>
     <string name="choose_an_account">Choose an account</string>
-    <string name="could_not_save_round_up_rule">Couldn\'t save that. Give it another try?</string>
-    <string name="could_not_save_account">Couldn\'t save that. Give it another try?</string>
 
     <!-- Transaction form -->
     <string name="label_payee">Payee</string>
@@ -435,8 +453,6 @@
     <string name="search_accounts">Search accounts</string>
     <string name="search_payee_notes">Search transactions</string>
     <string name="all_accounts">All accounts</string>
-    <string name="all_categories">All categories</string>
-    <string name="all_tags">All tags</string>
     <string name="filter_and_more">%1$s &amp; more</string>
     <string name="filter_by_category">Filter by category</string>
     <string name="filter_by_tag">Filter by tag</string>
@@ -455,7 +471,6 @@
     <string name="delete_transaction_body">This transaction will be removed. This cannot be undone.</string>
 
     <!-- Subscriptions -->
-    <string name="subscriptions_description">Charges that post themselves each month at 00:00 UTC, as ordinary transactions you can still edit or delete.</string>
     <string name="new_subscription">New subscription</string>
     <string name="edit_subscription">Edit subscription</string>
     <string name="subscriptions_empty_title">Nothing on repeat yet</string>
@@ -464,6 +479,11 @@
     <string name="subscription_added">Subscription added</string>
     <string name="subscription_updated">Subscription updated</string>
     <string name="subscription_deleted">Subscription deleted</string>
+    <string name="transaction_added">Transaction added</string>
+    <string name="transaction_updated">Transaction updated</string>
+    <string name="transfer_added">Transfer added</string>
+    <string name="transfer_updated">Transfer updated</string>
+    <string name="round_up_saved_suffix">%1$s — +%2$s saved to %3$s</string>
     <string name="transaction_deleted">Transaction deleted</string>
     <string name="transfer_deleted">Transfer deleted</string>
     <string name="transfer_unavailable">Couldn\'t open this transfer. Try again once you\'re online.</string>
@@ -481,7 +501,7 @@
     <string name="placeholder_subscription_payee">Who gets paid, e.g. Netflix</string>
     <string name="error_payee_required">Enter a payee.</string>
     <string name="delete_subscription_confirm_title">Delete this subscription?</string>
-    <string name="delete_subscription_body">%1$s will stop posting. This cannot be undone.</string>
+    <string name="delete_subscription_body">%1$s will stop posting. Transactions it already posted will stay. This cannot be undone.</string>
 
     <!-- Transactions posted by a subscription -->
     <string name="automated_badge">Subscription</string>
@@ -596,16 +616,16 @@
     <string name="investments_delete_trade_blocked_title">This trade can\'t be deleted</string>
     <string name="investments_delete_trade_blocked_body">A later sell of %1$s needs the shares it bought. Delete that sell first.</string>
     <string name="investments_delete_trade_blocked_fund_body">A later redemption of %1$s needs the units it bought. Delete that redemption first.</string>
-    <string name="error_choose_security">Choose a stock, fund or ETF</string>
-    <string name="error_choose_broker">Choose a broker account</string>
-    <string name="error_shares_whole">Shares must be a whole number above zero</string>
-    <string name="error_shares_number">Shares must be a number above zero, up to four decimals</string>
-    <string name="error_account_currency">Choose an account that holds %1$s</string>
-    <string name="error_units_number">Units must be a number above zero, up to four decimals</string>
-    <string name="error_shares_over_held">You only hold %1$s</string>
-    <string name="error_shares_over_history">A later sell would have more shares than were held</string>
-    <string name="error_units_over_history">A later redemption would take more units than were held</string>
-    <string name="error_price_number">Price must be a number above zero</string>
-    <string name="error_fees_number">Fees must be a number, zero or more</string>
-    <string name="error_fees_too_high">The fees cannot be as much as the amount</string>
+    <string name="error_choose_security">Choose a stock, fund or ETF.</string>
+    <string name="error_choose_broker">Choose a broker account.</string>
+    <string name="error_shares_whole">Shares must be a whole number above zero.</string>
+    <string name="error_shares_number">Shares must be a number above zero, up to four decimals.</string>
+    <string name="error_account_currency">Choose an account that holds %1$s.</string>
+    <string name="error_units_number">Units must be a number above zero, up to four decimals.</string>
+    <string name="error_shares_over_held">You only hold %1$s.</string>
+    <string name="error_shares_over_history">A later sell would have more shares than were held.</string>
+    <string name="error_units_over_history">A later redemption would take more units than were held.</string>
+    <string name="error_price_number">Price must be a number above zero.</string>
+    <string name="error_fees_number">Fees must be a number, zero or more.</string>
+    <string name="error_fees_too_high">The fees cannot be as much as the amount.</string>
 </resources>

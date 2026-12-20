@@ -28,7 +28,7 @@ interface SubscriptionDao {
     @Query("DELETE FROM subscriptions WHERE accountId = :accountId")
     suspend fun deleteByAccountId(accountId: String)
 
-    @Query("UPDATE subscriptions SET categoryId = NULL, categoryName = NULL, categoryColor = NULL WHERE categoryId = :categoryId")
+    @Query("UPDATE subscriptions SET categoryId = NULL WHERE categoryId = :categoryId")
     suspend fun uncategorise(categoryId: String)
 
     @Query("DELETE FROM subscriptions")

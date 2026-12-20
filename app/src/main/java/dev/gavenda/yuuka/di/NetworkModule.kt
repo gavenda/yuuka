@@ -3,20 +3,18 @@ package dev.gavenda.yuuka.di
 import dev.gavenda.yuuka.BuildConfig
 import dev.gavenda.yuuka.auth.AuthManager
 import dev.gavenda.yuuka.data.remote.*
-import dev.gavenda.yuuka.domain.AmountVisibility
-import dev.gavenda.yuuka.domain.RailPreference
-import dev.gavenda.yuuka.domain.ThemePreference
+import dev.gavenda.yuuka.domain.AppPreferences
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
-import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import java.util.concurrent.TimeUnit
 
 val networkModule = module {
-    single { AuthManager(androidContext()) }
-    single { AmountVisibility(androidContext()) }
-    single { RailPreference(androidContext()) }
-    single { ThemePreference(androidContext()) }
+    singleOf(::AuthManager)
+    singleOf(::AppPreferences)
+    single { Json { ignoreUnknownKeys = true } }
 
     single {
         OkHttpClient.Builder()
@@ -30,9 +28,9 @@ val networkModule = module {
             .build()
     }
 
-    single { FirestoreStore(get()) }
-    single { FxClient(get()) }
-    single { PhisixClient(get()) }
-    single { UitfClient(get()) }
-    single { YahooEtfClient(get()) }
+    singleOf(::FirestoreStore)
+    singleOf(::FxClient)
+    singleOf(::PhisixClient)
+    singleOf(::UitfClient)
+    singleOf(::YahooEtfClient)
 }

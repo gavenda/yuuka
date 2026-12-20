@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -25,7 +27,7 @@ import dev.gavenda.yuuka.data.model.Category
 import dev.gavenda.yuuka.data.model.Payee
 import dev.gavenda.yuuka.data.model.Tag
 import dev.gavenda.yuuka.data.model.Transaction
-import dev.gavenda.yuuka.data.remote.dto.ExchangeRate
+import dev.gavenda.yuuka.data.remote.ExchangeRate
 import dev.gavenda.yuuka.repository.TransferFee
 import dev.gavenda.yuuka.domain.*
 import dev.gavenda.yuuka.ui.common.CategoryPickerField
@@ -41,6 +43,7 @@ import dev.gavenda.yuuka.ui.common.YuukaTextField
 import dev.gavenda.yuuka.ui.common.rememberFormValidation
 import dev.gavenda.yuuka.ui.common.YuukaDatePickerDialog
 import dev.gavenda.yuuka.ui.common.YuukaTimePickerDialog
+import dev.gavenda.yuuka.ui.common.rememberUse24Hour
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -78,9 +81,50 @@ private sealed interface RateNote {
     data object Unavailable : RateNote
 }
 
+private val FormFieldsSaver = listSaver<FormFields, Any?>(
+    save = { f ->
+        listOf(
+            f.mode.name,
+            f.accountId,
+            f.toAccountId,
+            f.categoryId,
+            f.amount,
+            f.date.format(DateTimeFormatter.ISO_LOCAL_DATE),
+            f.time?.format(DateTimeFormatter.ofPattern("HH:mm")),
+            f.payee,
+            f.notes,
+            ArrayList(f.tagIds),
+            f.rate,
+            f.toAmount,
+            f.fee,
+            f.feeCategoryId,
+        )
+    },
+    restore = { list ->
+        @Suppress("UNCHECKED_CAST")
+        FormFields(
+            mode = FormMode.valueOf(list[0] as String),
+            accountId = list[1] as String,
+            toAccountId = list[2] as String,
+            categoryId = list[3] as String,
+            amount = list[4] as String,
+            date = LocalDate.parse(list[5] as String),
+            time = (list[6] as String?)?.let { runCatching { LocalTime.parse(it) }.getOrNull() },
+            payee = list[7] as String,
+            notes = list[8] as String,
+            tagIds = (list[9] as List<String>),
+            rate = list[10] as String,
+            toAmount = list[11] as String,
+            fee = list[12] as String,
+            feeCategoryId = list[13] as String,
+        )
+    },
+)
+
 private fun seedFrom(transaction: Transaction?, transferInflow: Transaction?, defaultAccountId: String?, accounts: List<Account>): FormFields {
     if (transaction == null) {
-        val preferred = accounts.firstOrNull { it.id == defaultAccountId } ?: accounts.firstOrNull()
+        val active = accounts.filter { !it.archived }
+        val preferred = active.firstOrNull { it.id == defaultAccountId } ?: active.firstOrNull() ?: accounts.firstOrNull()
         return FormFields(accountId = preferred?.id ?: "", date = LocalDate.parse(today()), time = LocalTime.now())
     }
 
@@ -135,22 +179,26 @@ fun TransactionForm(
     error: String?,
     onSubmit: (TransactionSubmission) -> Unit,
     onCancel: () -> Unit,
+    /** Deletes the transaction or transfer being edited, opening the confirmation dialog. */
+    onDelete: (() -> Unit)? = null,
     /** The fee the transfer being edited already cost, read from the device. */
     loadTransferFee: suspend (transferId: String) -> Transaction? = { null },
     /** The rate for a pair of currencies on a day, or null when none can be had. */
     lookUpRate: suspend (from: String, to: String, date: String) -> ExchangeRate? = { _, _, _ -> null },
 ) {
-    var initial by remember(editing) { mutableStateOf(seedFrom(editing, transferInflow, defaultAccountId, accounts)) }
-    var fields by remember(editing) { mutableStateOf(initial) }
+    var initial by rememberSaveable(editing?.id, stateSaver = FormFieldsSaver) {
+        mutableStateOf(seedFrom(editing, transferInflow, defaultAccountId, accounts))
+    }
+    var fields by rememberSaveable(editing?.id, stateSaver = FormFieldsSaver) { mutableStateOf(initial) }
 
     // The fee is its own row; until it has been read, an edit could not tell "no fee" from "not read yet", so the
     // form waits for it rather than saving a transfer without the fee it has.
     val editingTransferId = editing?.transferId
-    var feeLoaded by remember(editing) { mutableStateOf(editingTransferId == null) }
+    var feeLoaded by rememberSaveable(editing?.id) { mutableStateOf(editingTransferId == null) }
     /** The fee the transfer being edited already has, so an edit changes or takes off that one. */
-    var feeId by remember(editing) { mutableStateOf<String?>(null) }
+    var feeId by rememberSaveable(editing?.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(editingTransferId) {
-        if (editingTransferId == null) return@LaunchedEffect
+        if (editingTransferId == null || feeLoaded) return@LaunchedEffect
         val fee = loadTransferFee(editingTransferId)
         if (fee != null) {
             feeId = fee.id
@@ -169,9 +217,10 @@ fun TransactionForm(
 
     // A rate typed, or the one an edited transfer moved at, is the person's own and never overwritten — until either
     // account's currency changes, which makes it a rate for another pair.
-    var rateOwn by remember(editing) { mutableStateOf(initial.rate.isNotEmpty()) }
-    var ratePair by remember(editing) { mutableStateOf(currencyPair) }
-    var rateNote by remember(editing) { mutableStateOf<RateNote?>(null) }
+    var rateOwn by rememberSaveable(editing?.id) { mutableStateOf(initial.rate.isNotEmpty()) }
+    var ratePair by rememberSaveable(editing?.id) { mutableStateOf(currencyPair) }
+    var rateNote by remember(editing?.id) { mutableStateOf<RateNote?>(null) }
+    var rateRetryTick by remember { mutableIntStateOf(0) }
 
     /**
      * [f] with what left worked out from what arrived at the rate — the figure Wise calls "we converted" (`deriveSent`
@@ -191,7 +240,7 @@ fun TransactionForm(
     }
 
     val datePartForRate = fields.date.format(DateTimeFormatter.ISO_LOCAL_DATE)
-    LaunchedEffect(currencyPair, datePartForRate, crossCurrency) {
+    LaunchedEffect(currencyPair, datePartForRate, crossCurrency, rateRetryTick) {
         if (!crossCurrency) {
             rateNote = null
             return@LaunchedEffect
@@ -206,7 +255,7 @@ fun TransactionForm(
         if (rateOwn) return@LaunchedEffect
         rateNote = RateNote.Loading
         // Quoted as one of the destination's in the source's, so it is asked for that way round.
-        val answer = lookUpRate(toCurrency!!, fromCurrency!!, datePartForRate)
+        val answer = lookUpRate(toCurrency, fromCurrency, datePartForRate)
         if (rateOwn) return@LaunchedEffect
         if (answer == null) {
             rateNote = RateNote.Unavailable
@@ -298,6 +347,10 @@ fun TransactionForm(
     )
 
     val submit = submit@{
+        if (!form.valid(payeeField, amountField, accountField, toAccountField, notesField, tagsField, rateField, receivedField, feeField)) {
+            form.touchAll(payeeField, amountField, accountField, toAccountField, notesField, tagsField, rateField, receivedField, feeField)
+            return@submit
+        }
         val minor = amountMinor ?: return@submit
 
         val datePart = fields.date.format(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -339,13 +392,21 @@ fun TransactionForm(
         title = stringResource(if (isEditing) R.string.edit_transaction else R.string.new_transaction),
         onDismiss = onCancel,
         onSave = submit,
-        saveEnabled = feeLoaded && form.valid(payeeField, amountField, accountField, toAccountField, notesField, tagsField, rateField, receivedField, feeField),
+        saveEnabled = feeLoaded,
         submitting = submitting,
         dirty = fields != initial,
     ) {
         if (!isEditing) {
             ConnectedButtonGroup(
                 options = FormMode.entries,
+                selected = fields.mode,
+                onSelect = { fields = fields.copy(mode = it, categoryId = "") },
+                label = { stringResource(it.labelRes) },
+            )
+        } else if (fields.mode != FormMode.TRANSFER) {
+            // Allow fixing a mis-logged Expense <-> Income without deleting and re-entering the transaction.
+            ConnectedButtonGroup(
+                options = listOf(FormMode.EXPENSE, FormMode.INCOME),
                 selected = fields.mode,
                 onSelect = { fields = fields.copy(mode = it, categoryId = "") },
                 label = { stringResource(it.labelRes) },
@@ -371,8 +432,8 @@ fun TransactionForm(
                         FormMode.TRANSFER -> transferCategories(categories)
                     },
                 ).flatMap { listOf(it.parent) + it.children }
-                val rememberedAccount = entry.accountId?.takeIf { id -> accounts.any { it.id == id } }
-                val rememberedToAccount = entry.toAccountId?.takeIf { id -> accounts.any { it.id == id } }
+                val rememberedAccount = entry.accountId?.takeIf { id -> accounts.any { !it.archived && it.id == id } }
+                val rememberedToAccount = entry.toAccountId?.takeIf { id -> accounts.any { !it.archived && it.id == id } }
                 val rememberedCategory = entry.categoryId?.takeIf { id -> usableCategories.any { it.id == id } }
                 fields = fields.copy(
                     mode = mode,
@@ -400,10 +461,12 @@ fun TransactionForm(
             prefix = accounts.firstOrNull { it.id == fields.accountId }?.let { currencySymbol(it.currency) } ?: "",
         )
 
-        val accountOptions = accounts.map { SelectOption(it.id, it.name) }
+        val archivedFormat = stringResource(R.string.name_archived, "%1\$s")
+        val accountLabel = { acc: Account -> if (acc.archived) archivedFormat.format(acc.name) else acc.name }
+        val accountOptions = accounts.map { SelectOption(it.id, accountLabel(it)) }
         DropdownField(
             label = if (fields.mode == FormMode.TRANSFER) stringResource(R.string.label_from_account) else stringResource(R.string.label_account),
-            value = accounts.firstOrNull { it.id == fields.accountId }?.name ?: "",
+            value = accounts.firstOrNull { it.id == fields.accountId }?.let(accountLabel) ?: "",
             options = accountOptions,
             onSelect = { fields = fields.copy(accountId = it) },
             field = accountField,
@@ -413,7 +476,7 @@ fun TransactionForm(
             Column(modifier = Modifier.fillMaxWidth()) {
                 DropdownField(
                     label = stringResource(R.string.label_to_account),
-                    value = accounts.firstOrNull { it.id == fields.toAccountId }?.name ?: "",
+                    value = accounts.firstOrNull { it.id == fields.toAccountId }?.let(accountLabel) ?: "",
                     options = accountOptions,
                     onSelect = { fields = fields.copy(toAccountId = it) },
                     field = toAccountField,
@@ -433,33 +496,43 @@ fun TransactionForm(
 
         // Between two currencies, what arrived and the rate are typed, as Wise lists them, and the amount above follows.
         if (crossCurrency) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                YuukaTextField(
-                    value = fields.rate,
-                    onValueChange = ::onRateTyped,
-                    label = stringResource(R.string.label_rate),
-                    singleLine = true,
-                    field = rateField,
-                    hint = when (val note = rateNote) {
-                        RateNote.Loading -> stringResource(R.string.rate_loading)
-                        is RateNote.Found -> stringResource(R.string.rate_found, formatLongDate(note.date))
-                        RateNote.Unavailable -> stringResource(R.string.rate_unavailable)
-                        null -> stringResource(R.string.rate_hint, toCurrency!!, fromCurrency!!)
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
-                YuukaTextField(
-                    value = fields.toAmount,
-                    onValueChange = { fields = withSent(fields.copy(toAmount = it)) },
-                    label = stringResource(R.string.label_received),
-                    placeholder = stringResource(R.string.placeholder_amount_decimal),
-                    singleLine = true,
-                    field = receivedField,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    prefix = currencySymbol(toCurrency!!),
-                    modifier = Modifier.weight(1f),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    YuukaTextField(
+                        value = fields.rate,
+                        onValueChange = ::onRateTyped,
+                        label = stringResource(R.string.label_rate_pair, toCurrency, fromCurrency),
+                        singleLine = true,
+                        field = rateField,
+                        hint = when (val note = rateNote) {
+                            RateNote.Loading -> stringResource(R.string.rate_loading)
+                            is RateNote.Found -> stringResource(R.string.rate_found, formatLongDate(note.date))
+                            RateNote.Unavailable -> stringResource(R.string.rate_unavailable)
+                            null -> stringResource(R.string.rate_hint, toCurrency, fromCurrency)
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f),
+                    )
+                    YuukaTextField(
+                        value = fields.toAmount,
+                        onValueChange = { fields = withSent(fields.copy(toAmount = it)) },
+                        label = stringResource(R.string.label_received),
+                        placeholder = stringResource(R.string.placeholder_amount_decimal),
+                        singleLine = true,
+                        field = receivedField,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        prefix = currencySymbol(toCurrency),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (rateNote == RateNote.Unavailable) {
+                    TextButton(
+                        onClick = { rateOwn = false; rateRetryTick++ },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(stringResource(R.string.action_retry_rate))
+                    }
+                }
             }
         }
 
@@ -471,8 +544,9 @@ fun TransactionForm(
                 label = stringResource(R.string.label_fee),
                 placeholder = stringResource(R.string.placeholder_optional),
                 singleLine = true,
+                enabled = feeLoaded,
                 field = feeField,
-                hint = stringResource(R.string.fee_hint),
+                hint = if (feeLoaded) stringResource(R.string.fee_hint) else stringResource(R.string.loading_ellipsis),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 prefix = fromCurrency?.let { currencySymbol(it) } ?: "",
             )
@@ -500,7 +574,7 @@ fun TransactionForm(
 
         val optionalPlaceholder = stringResource(R.string.placeholder_optional)
 
-        val timeFormatter = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+        val use24Hour = rememberUse24Hour()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PickerField(
                 value = formatLongDate(fields.date.format(DateTimeFormatter.ISO_LOCAL_DATE)),
@@ -509,7 +583,7 @@ fun TransactionForm(
                 modifier = Modifier.weight(1f),
             )
             PickerField(
-                value = if (isAutomated) stringResource(R.string.automated_time_value) else fields.time?.format(timeFormatter) ?: "",
+                value = if (isAutomated) stringResource(R.string.automated_time_value) else fields.time?.let { formatLocalTime(it, use24Hour) } ?: "",
                 label = stringResource(R.string.label_time),
                 placeholder = optionalPlaceholder,
                 onClick = { pickingTime = true },
@@ -571,8 +645,23 @@ fun TransactionForm(
         }
 
         // What is wrong with a field is said beside the field. This is for a failure that is no one field's — the save itself.
-        if (error != null) {
-            Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        FieldError(error)
+
+        if (isEditing && onDelete != null) {
+            TextButton(
+                onClick = onDelete,
+                enabled = !submitting,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+            ) {
+                Icon(
+                    painterResource(R.drawable.delete_48px),
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text(stringResource(if (fields.mode == FormMode.TRANSFER) R.string.action_delete_transfer else R.string.action_delete_transaction))
+            }
         }
 
         // Only a new transaction: Yuuka at the foot of the form, ready to count it.

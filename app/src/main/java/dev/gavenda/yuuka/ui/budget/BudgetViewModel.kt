@@ -3,20 +3,15 @@ package dev.gavenda.yuuka.ui.budget
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.gavenda.yuuka.data.model.*
-import dev.gavenda.yuuka.data.remote.ApiError
 import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
 import dev.gavenda.yuuka.domain.currentMonth
 import dev.gavenda.yuuka.repository.BudgetRepository
 import dev.gavenda.yuuka.repository.LedgerRepository
-import dev.gavenda.yuuka.repository.SyncRepository
-import dev.gavenda.yuuka.ui.common.ScreenStatus
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
 
 data class BudgetUiState(
     val month: String = currentMonth(),
     val currency: String = DEFAULT_CURRENCY,
-    val budgetMode: BudgetMode = BudgetMode.fixed,
     val summary: Summary? = null,
     val expenseBreakdown: List<CategoryBreakdown> = emptyList(),
     val incomeBreakdown: List<CategoryBreakdown> = emptyList(),
@@ -24,9 +19,6 @@ data class BudgetUiState(
     val plannedIncome: Long = 0,
     val plannedIncomeMode: IncomePlanMode = IncomePlanMode.fixed,
     val plannedIncomeGrossAmount: Long? = null,
-    val unspent: Long = 0,
-    val overspent: Long = 0,
-    val status: ScreenStatus = ScreenStatus.Idle,
 ) {
     val totalPlanned: Long get() = expenseBreakdown.sumOf { it.planned }
     val totalActual: Long get() = expenseBreakdown.sumOf { it.actual }
@@ -35,74 +27,46 @@ data class BudgetUiState(
     val hasAnyCategories: Boolean get() = summary != null && (expenseBreakdown.isNotEmpty() || incomeBreakdown.isNotEmpty() || cashflowBreakdown.isNotEmpty())
 }
 
-/** Mirrors the web app's `budget` Pinia store plus `BudgetView.vue`'s own derived totals. */
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class BudgetViewModel(
-    private val ledgerRepository: LedgerRepository,
+    ledgerRepository: LedgerRepository,
     private val budgetRepository: BudgetRepository,
-    syncRepository: SyncRepository,
 ) : ViewModel() {
     private val month = MutableStateFlow(currentMonth())
-    private val status = MutableStateFlow<ScreenStatus>(ScreenStatus.Idle)
 
     val uiState: StateFlow<BudgetUiState> = combine(
         month,
         ledgerRepository.settings,
         month.flatMapLatest { budgetRepository.observeSummary(it) },
-        status,
-    ) { currentMonthValue, settings, summary, currentStatus ->
-        val standard = summary?.categories.orEmpty().filter { it.kind != CategoryKind.transfer }
+    ) { currentMonthValue, settings, summary ->
+        val standard = summary.categories.filter { it.kind != CategoryKind.transfer }
         val expense = standard.filter { it.kind == CategoryKind.expense }.sortedByDescending { it.actual }
         val income = standard.filter { it.kind == CategoryKind.income }.sortedByDescending { it.actual }
-        val cashflow = summary?.categories.orEmpty().filter { it.kind == CategoryKind.transfer }.sortedByDescending { it.actual }
+        val cashflow = summary.categories.filter { it.kind == CategoryKind.transfer }.sortedByDescending { it.actual }
 
         BudgetUiState(
             month = currentMonthValue,
             currency = settings?.displayCurrency ?: DEFAULT_CURRENCY,
-            budgetMode = settings?.budgetMode ?: BudgetMode.fixed,
             summary = summary,
             expenseBreakdown = expense,
             incomeBreakdown = income,
             cashflowBreakdown = cashflow,
-            plannedIncome = summary?.plannedIncome ?: 0,
-            plannedIncomeMode = summary?.plannedIncomeMode ?: IncomePlanMode.fixed,
-            plannedIncomeGrossAmount = summary?.plannedIncomeGrossAmount,
-            unspent = expense.sumOf { maxOf(0, it.remaining) },
-            overspent = expense.sumOf { minOf(0, it.remaining) },
-            status = currentStatus,
+            plannedIncome = summary.plannedIncome,
+            plannedIncomeMode = summary.plannedIncomeMode,
+            plannedIncomeGrossAmount = summary.plannedIncomeGrossAmount,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BudgetUiState())
 
-    init {
-        viewModelScope.launch { runCatching { ledgerRepository.refreshSettings() } }
-        viewModelScope.launch { syncRepository.synced.collect { refresh() } }
-        refresh()
-    }
-
     fun setMonth(next: String) {
         month.value = next
-        refresh()
-    }
-
-    fun refresh() {
-        val target = month.value
-        viewModelScope.launch {
-            status.value = ScreenStatus.Loading
-            try {
-                budgetRepository.refreshSummary(target)
-                status.value = ScreenStatus.Idle
-            } catch (e: ApiError) {
-                status.value = ScreenStatus.Error(e.message ?: "Could not load the summary.")
-            }
-        }
     }
 
     suspend fun setBudgetAmount(categoryId: String, amount: Long) =
-        budgetRepository.setBudgetAmount(categoryId, month.value, amount)
+        budgetRepository.setBudgetAmount(categoryId, amount)
 
     suspend fun setBudgetPercent(categoryId: String, percent: Double) =
-        budgetRepository.setBudgetPercent(categoryId, month.value, percent)
+        budgetRepository.setBudgetPercent(categoryId, percent)
 
     suspend fun setIncomePlan(amount: Long, mode: IncomePlanMode, grossAmount: Long?) =
-        budgetRepository.setIncomePlan(month.value, amount, mode.name, grossAmount)
+        budgetRepository.setIncomePlan(amount, mode.name, grossAmount)
 }

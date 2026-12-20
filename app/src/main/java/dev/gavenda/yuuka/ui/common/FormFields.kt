@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -37,12 +36,15 @@ import androidx.compose.ui.unit.dp
 import dev.gavenda.yuuka.R
 import dev.gavenda.yuuka.domain.NAME_MAX
 
+/** One choice in a [DropdownField]. */
+data class SelectOption<T>(val value: T, val label: String)
+
 /**
  * The line beneath a field. It carries the field's error when it has one and its [hint] otherwise — Material 3
  * keeps both in the same slot, so an error replaces the hint rather than stacking with it. The error is a live
  * region, so a screen reader reads it out as it appears rather than leaving it to be found.
  */
-internal fun supportText(error: String?, hint: String?): (@Composable () -> Unit)? = when {
+private fun supportText(error: String?, hint: String?): (@Composable () -> Unit)? = when {
     error != null -> {
         { Text(error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
     }
@@ -71,7 +73,7 @@ fun nameProblem(value: String, @StringRes takenMessage: Int? = null, isTaken: (S
 
 /** The trailing icon Material 3 puts on a text field in error. */
 @Composable
-internal fun ErrorIcon() {
+private fun ErrorIcon() {
     Icon(painterResource(R.drawable.error_48px), contentDescription = null)
 }
 
@@ -113,7 +115,6 @@ fun YuukaTextField(
     /** Shown and focusable, but worked out rather than typed: a figure that follows other fields. */
     readOnly: Boolean = false,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    keyboardActions: KeyboardActions = KeyboardActions.Default,
     /** Leads the value, such as a currency symbol; Material shows it once the field has focus or a value. */
     prefix: String? = null,
     /** Non-null shows a trailing clear button whenever there is text to clear. */
@@ -146,7 +147,6 @@ fun YuukaTextField(
         supportingText = supportText(error, hint),
         singleLine = singleLine,
         keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
     )
 }
 
@@ -164,7 +164,6 @@ fun <T> DropdownField(
     modifier: Modifier = Modifier,
     field: FieldState? = null,
     hint: String? = null,
-    enabled: Boolean = true,
 ) {
     var open by remember { mutableStateOf(false) }
     val error = field?.error
@@ -176,29 +175,23 @@ fun <T> DropdownField(
 
     ExposedDropdownMenuBox(
         expanded = open,
-        onExpandedChange = { if (enabled) open = it },
+        onExpandedChange = { open = it },
         modifier = modifier.fillMaxWidth(),
     ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
             readOnly = true,
-            enabled = enabled,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = open) },
             isError = error != null,
             supportingText = supportText(error, hint),
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled).tracked(field),
+            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true).tracked(field),
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { close() }) {
             options.forEach { option ->
                 DropdownMenuItem(
-                    text = {
-                        Text(
-                            option.label,
-                            modifier = if (option.indent) Modifier.padding(start = 16.dp) else Modifier,
-                        )
-                    },
+                    text = { Text(option.label) },
                     contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding,
                     onClick = {
                         onSelect(option.value)

@@ -77,6 +77,9 @@ interface InvestmentDao {
     suspend fun pricesFor(symbol: String): List<StockPriceEntity>
 
     @Query("SELECT * FROM stock_prices")
+    fun observeAllPrices(): Flow<List<StockPriceEntity>>
+
+    @Query("SELECT * FROM stock_prices")
     suspend fun allPrices(): List<StockPriceEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

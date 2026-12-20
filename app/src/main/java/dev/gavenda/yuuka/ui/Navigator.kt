@@ -1,48 +1,53 @@
 package dev.gavenda.yuuka.ui
 
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 
 /**
- * Handles navigation events (forward and back) by updating the navigation state.
+ * Handles forward and back navigation over a single Navigation 3 back stack rooted at [startRoute].
  */
-class Navigator(val state: NavigationState) {
+class Navigator(
+    val backStack: NavBackStack<NavKey>,
+    private val startRoute: NavKey = Route.Transactions,
+) {
+    val currentRoute: NavKey?
+        get() = backStack.lastOrNull()
+
     fun navigate(route: NavKey) {
-        val stack = state.backStacks[route]
         when {
-            // The top-level route on show, picked again, goes back to its root: Settings from a screen
-            // it opened is the way back to it.
-            route == state.topLevelRoute -> {
-                if (stack != null && stack.size > 1) stack.subList(1, stack.size).clear()
+            // Returning explicitly to the start route resets history back to home so Back exits cleanly.
+            route == startRoute -> {
+                if (backStack.size > 1) backStack.subList(1, backStack.size).clear()
             }
-            // Returning explicitly to the start route resets top-level history back to home so Back exits cleanly.
-            route == state.startRoute && stack != null -> {
-                if (state.topLevelBackStack.size > 1) {
-                    state.topLevelBackStack.subList(1, state.topLevelBackStack.size).clear()
+            // Top-level route: pop a detail sitting directly on it, or move it to the top deduplicated.
+            route in TOP_LEVEL_ROUTES -> {
+                if (backStack.lastOrNull() !in TOP_LEVEL_ROUTES && backStack.dropLast(1).lastOrNull() == route) {
+                    backStack.removeLastOrNull()
+                    return
                 }
-                if (stack.size > 1) stack.subList(1, stack.size).clear()
+                if (backStack.lastOrNull() == route) return
+                val idx = backStack.indexOf(route)
+                if (idx >= 0) {
+                    backStack.removeAt(idx)
+                    if (idx < backStack.size && backStack[idx] !in TOP_LEVEL_ROUTES) {
+                        backStack.removeAt(idx)
+                    }
+                }
+                backStack.add(route)
             }
-            // Another top-level route: move it to the top of visited history (deduplicated) while keeping its own stack.
-            stack != null -> {
-                state.topLevelBackStack.remove(route)
-                state.topLevelBackStack.add(route)
-            }
-            // Already on show: with list and detail side by side, the row that opened it is still there to press.
-            state.currentRoute == route -> Unit
-            // A detail screen opened from the current top-level list: replace any sibling detail so switching
-            // items in a two-pane list-detail layout never piles up duplicate NavKeys or extra Back presses.
+            // Already on show.
+            backStack.lastOrNull() == route -> Unit
+            // A detail screen: replace any sibling detail so Back returns directly to its parent screen.
             else -> {
-                val currentStack = state.backStacks[state.topLevelRoute] ?: return
-                if (currentStack.size > 1) currentStack.subList(1, currentStack.size).clear()
-                currentStack.add(route)
+                if (backStack.isNotEmpty() && backStack.last() !in TOP_LEVEL_ROUTES) {
+                    backStack.removeLastOrNull()
+                }
+                backStack.add(route)
             }
         }
     }
 
     fun goBack() {
-        val currentStack = state.backStacks[state.topLevelRoute] ?: return
-        when {
-            currentStack.size > 1 -> currentStack.removeLastOrNull()
-            state.topLevelBackStack.size > 1 -> state.topLevelBackStack.removeLastOrNull()
-        }
+        if (backStack.size > 1) backStack.removeLastOrNull()
     }
 }

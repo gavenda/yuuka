@@ -1,11 +1,9 @@
 package dev.gavenda.yuuka.data.model
 
 import androidx.compose.runtime.Immutable
-import kotlinx.serialization.Serializable
 
 /** The part of a [Tag] a transaction carries: enough to draw its chip. */
 @Immutable
-@Serializable
 data class TransactionTag(
     val id: String,
     val name: String,
@@ -13,7 +11,6 @@ data class TransactionTag(
 )
 
 @Immutable
-@Serializable
 data class Transaction(
     val id: String,
     val accountId: String,
@@ -38,49 +35,13 @@ data class Transaction(
     val updatedAt: String = "",
 )
 
-@Serializable
-data class TransactionPage(
-    val transactions: List<Transaction>,
-    val total: Int,
-    val limit: Int,
-    val offset: Int,
-)
-
-@Serializable
-data class Budget(
-    val id: String,
-    val categoryId: String,
-    /** Null when this budget is fixed — it applies to every month rather than one in particular. */
-    val month: String? = null,
-    val amount: Long,
-    /** Whole or fractional percent of the month's planned income (e.g. 12.5), or null for a fixed amount. */
-    val percent: Double? = null,
-    val createdAt: String = "",
-    val updatedAt: String = "",
-)
-
-@Serializable
-@Suppress("EnumEntryName") // the entry names are the API's wire values
+@Suppress("EnumEntryName") // persisted Firestore values
 enum class IncomePlanMode {
     gross,
     fixed,
 }
 
-/** The total income planned for a month, set independently of what actually came in. */
-@Serializable
-data class IncomePlan(
-    /** Null when this plan is fixed — it applies to every month rather than one in particular. */
-    val month: String? = null,
-    val amount: Long,
-    /** Whether [amount] was typed directly or is the take-home net of [grossAmount]. */
-    val mode: IncomePlanMode,
-    val grossAmount: Long? = null,
-    val createdAt: String? = null,
-    val updatedAt: String? = null,
-)
-
 @Immutable
-@Serializable
 data class SubcategoryBreakdown(
     val categoryId: String,
     val name: String,
@@ -90,7 +51,6 @@ data class SubcategoryBreakdown(
 )
 
 @Immutable
-@Serializable
 data class CategoryBreakdown(
     val categoryId: String,
     val name: String,
@@ -106,24 +66,19 @@ data class CategoryBreakdown(
 )
 
 @Immutable
-@Serializable
 data class DailySpend(val date: String, val amount: Long)
 
-/** One month of `GET /trend`; [netWorth] is what every account added up to at its end, worked back from today's balances. */
+/** One month of trend data; [netWorth] is what every account added up to at its end, worked back from today's balances. */
 @Immutable
-@Serializable
 data class TrendMonth(val month: String, val income: Long, val expenses: Long, val net: Long, val netWorth: Long)
 
 /** Income, spending and net worth month by month, oldest first, ending at [month]. */
-@Serializable
 data class Trend(val month: String, val months: List<TrendMonth> = emptyList())
 
 /** One payee's share of a month's spending: a positive [amount] over [count] transactions. */
 @Immutable
-@Serializable
 data class PayeeSpend(val payee: String, val amount: Long, val count: Int)
 
-@Serializable
 data class Summary(
     val month: String,
     val income: Long,
@@ -145,12 +100,9 @@ data class Summary(
     val topPayees: List<PayeeSpend> = emptyList(),
     /** What "Save the Change" rounded up this month, as a positive amount. */
     val roundUps: Long = 0,
-    val generatedAt: String = "",
-    val cached: Boolean = false,
 )
 
-@Serializable
-@Suppress("EnumEntryName") // the entry names are the API's wire values
+@Suppress("EnumEntryName") // persisted Firestore values
 enum class PayeeKind {
     expense,
     income,
@@ -158,7 +110,6 @@ enum class PayeeKind {
 }
 
 /** A remembered payee and what it was last filed under. */
-@Serializable
 data class Payee(
     val id: String,
     val payee: String,

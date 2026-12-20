@@ -11,13 +11,18 @@ import dev.gavenda.yuuka.repository.TransactionRepository
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
-data class AccountGroup(val id: String, val name: String, val accounts: List<Account>, val total: Long, val currency: String)
+data class AccountGroup(
+    val id: String,
+    val name: String,
+    val accounts: List<Account>,
+    /** Balances summed per currency (display currency first), never adding unlike currencies together. */
+    val totals: List<Pair<String, Long>>,
+)
 
 data class AccountsUiState(
     val accounts: List<Account> = emptyList(),
     val accountTypes: List<AccountType> = emptyList(),
     val displayCurrency: String = DEFAULT_CURRENCY,
-    val netWorth: Long = 0,
     val showArchived: Boolean = false,
     val searchText: String = "",
     val loaded: Boolean = false,
@@ -60,8 +65,11 @@ data class AccountsUiState(
         }
 
     private fun toGroup(id: String, name: String, list: List<Account>): AccountGroup {
-        val currencies = list.map { it.currency }.toSet()
-        return AccountGroup(id, name, list, list.sumOf { it.balance }, if (currencies.size == 1) currencies.first() else displayCurrency)
+        val totals = list
+            .groupBy { it.currency }
+            .map { (currency, rows) -> currency to rows.sumOf { it.balance } }
+            .sortedWith(compareByDescending<Pair<String, Long>> { it.first == displayCurrency }.thenBy { it.first })
+        return AccountGroup(id, name, list, totals)
     }
 }
 
@@ -96,16 +104,11 @@ class AccountsViewModel(
             accounts = accounts,
             accountTypes = types,
             displayCurrency = settings?.displayCurrency ?: DEFAULT_CURRENCY,
-            netWorth = accounts.filter { !it.archived }.sumOf { it.balance },
             showArchived = archived,
             searchText = search,
             loaded = true,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccountsUiState())
-
-    init {
-        viewModelScope.launch { runCatching { ledgerRepository.refreshAccounts() } }
-    }
 
     fun setSearchText(text: String) {
         searchText.value = text

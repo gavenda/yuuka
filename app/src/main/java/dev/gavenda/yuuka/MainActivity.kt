@@ -27,8 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.auth.AuthManager
 import dev.gavenda.yuuka.auth.AuthState
+import dev.gavenda.yuuka.domain.AppPreferences
 import dev.gavenda.yuuka.domain.ThemeMode
-import dev.gavenda.yuuka.domain.ThemePreference
 import dev.gavenda.yuuka.ui.YuukaApp
 import dev.gavenda.yuuka.ui.auth.AuthScreen
 import dev.gavenda.yuuka.ui.common.CatIcon
@@ -38,7 +38,7 @@ import org.koin.android.ext.android.getKoin
 
 class MainActivity : ComponentActivity() {
     private val authManager: AuthManager by lazy { getKoin().get() }
-    private val themePreference: ThemePreference by lazy { getKoin().get() }
+    private val preferences: AppPreferences by lazy { getKoin().get() }
 
     @OptIn(ExperimentalMaterial3ExpressiveApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val themeMode by themePreference.themeMode.collectAsStateWithLifecycle()
+            val themeMode by preferences.themeMode.collectAsStateWithLifecycle()
             val darkTheme = when (themeMode) {
                 ThemeMode.system -> isSystemInDarkTheme()
                 ThemeMode.light -> false
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            is AuthState.Authenticated -> YuukaApp(onSignOut = { authManager.logout(this@MainActivity) })
+                            is AuthState.Authenticated -> YuukaApp(onSignOut = { authManager.logout() })
                         }
                     }
                 }

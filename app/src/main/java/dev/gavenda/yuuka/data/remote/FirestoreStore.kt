@@ -8,11 +8,12 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.firestore
 import dev.gavenda.yuuka.auth.AuthManager
+import dev.gavenda.yuuka.data.Ids
 import dev.gavenda.yuuka.data.local.entity.*
-import dev.gavenda.yuuka.domain.LedgerEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
+import dev.gavenda.yuuka.data.model.CategoryKind
+import dev.gavenda.yuuka.data.model.SystemCategories
+import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
+import dev.gavenda.yuuka.domain.PALETTE
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -24,9 +25,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import java.time.Instant
 
@@ -40,7 +38,6 @@ data class CloudSnapshot(
     val accounts: List<AccountEntity>,
     val categories: List<CategoryEntity>,
     val tags: List<TagEntity>,
-    val transfers: List<TransferEntity>,
     val transactions: List<TransactionEntity>,
     val tagLinks: List<TransactionTagEntity>,
     val budgets: List<BudgetEntity>,
@@ -64,9 +61,6 @@ data class CloudSnapshot(
  */
 class FirestoreStore(private val authManager: AuthManager) {
     private val db: FirebaseFirestore by lazy { Firebase.firestore }
-    private val writeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // Serializes queued Firestore batches so rapid mutations never commit out of order and overwrite newer state.
-    private val writeMutex = Mutex()
 
     private val _pendingWrites = MutableStateFlow(0)
     val pendingWrites: StateFlow<Int> = _pendingWrites.asStateFlow()
@@ -82,30 +76,37 @@ class FirestoreStore(private val authManager: AuthManager) {
 
     private fun userDoc(uid: String): DocumentReference = db.collection("users").document(uid)
 
-    /** Schedules a Firestore batch commit without blocking the local Room write. */
+    /**
+     * Submits a Firestore batch immediately to Firestore's persistent offline queue.
+     * The SDK preserves FIFO commit ordering natively without blocking subsequent writes
+     * while awaiting server acknowledgement.
+     */
     fun commitAsync(build: (uid: String, batch: WriteBatch) -> Unit) {
         val uid = authManager.currentUid ?: return
         _pendingWrites.update { it + 1 }
         _syncing.value = true
-        writeScope.launch {
-            try {
-                writeMutex.withLock {
-                    val batch = db.batch()
-                    build(uid, batch)
-                    batch.commit().await()
+        try {
+            val batch = db.batch()
+            build(uid, batch)
+            batch.commit().addOnCompleteListener { task ->
+                if (!task.isSuccessful) {
+                    val e = task.exception
+                    Log.w(TAG, "Firestore write failed", e)
+                    _rejections.tryEmit(e?.message ?: "Could not sync change to Firebase.")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Firestore write failed", e)
-                _rejections.tryEmit(e.message ?: "Could not sync change to Firebase.")
-            } finally {
                 val remaining = _pendingWrites.updateAndGet { (it - 1).coerceAtLeast(0) }
                 if (remaining == 0) _syncing.value = false
             }
+        } catch (e: Exception) {
+            Log.w(TAG, "Firestore write failed", e)
+            _rejections.tryEmit(e.message ?: "Could not sync change to Firebase.")
+            val remaining = _pendingWrites.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (remaining == 0) _syncing.value = false
         }
     }
 
-    /** Commits a Firestore batch and suspends until acknowledged (used by background workers/provisioning). */
-    suspend fun commitSync(build: (uid: String, batch: WriteBatch) -> Unit) {
+    /** Commits a Firestore batch and suspends until acknowledged (used by first-sign-in provisioning). */
+    private suspend fun commitSync(build: (uid: String, batch: WriteBatch) -> Unit) {
         val uid = requireUid()
         val batch = db.batch()
         build(uid, batch)
@@ -126,7 +127,7 @@ class FirestoreStore(private val authManager: AuthManager) {
 
         val userSnap = root.get().await()
         if (!userSnap.exists()) {
-            val prov = LedgerEngine.defaultProvision(uid)
+            val prov = defaultProvision(uid)
             commitSync { u, batch ->
                 batch.set(userDoc(u), settingsMap(prov.settings))
                 prov.accountTypes.forEach { batch.set(userDoc(u).collection("accountTypes").document(it.id), accountTypeMap(it)) }
@@ -139,7 +140,6 @@ class FirestoreStore(private val authManager: AuthManager) {
                 accounts = emptyList(),
                 categories = prov.categories,
                 tags = emptyList(),
-                transfers = emptyList(),
                 transactions = emptyList(),
                 tagLinks = emptyList(),
                 budgets = emptyList(),
@@ -160,7 +160,6 @@ class FirestoreStore(private val authManager: AuthManager) {
             val accountsDef = async { root.collection("accounts").get().await() }
             val categoriesDef = async { root.collection("categories").get().await() }
             val tagsDef = async { root.collection("tags").get().await() }
-            val transfersDef = async { root.collection("transfers").get().await() }
             val txnsDef = async { root.collection("transactions").get().await() }
             val budgetsDef = async { root.collection("budgets").get().await() }
             val plansDef = async { root.collection("incomePlans").get().await() }
@@ -178,14 +177,13 @@ class FirestoreStore(private val authManager: AuthManager) {
             val accounts = accountsDef.await().documents.map(::parseAccount)
             val categories = categoriesDef.await().documents.map(::parseCategory)
             val tags = tagsDef.await().documents.map(::parseTag)
-            val transfers = transfersDef.await().documents.map(::parseTransfer)
 
             val parsedTxns = txnsDef.await().documents.map(::parseTransaction)
             val transactions = parsedTxns.map { it.first }
             val tagLinks = parsedTxns.flatMap { (txn, tids) -> tids.map { TransactionTagEntity(txn.id, it) } }
 
-            val budgets = budgetsDef.await().documents.map(::parseBudget)
-            val incomePlans = plansDef.await().documents.map(::parseIncomePlan)
+            val budgets = budgetsDef.await().documents.filter { it.getString("month") == null }.map(::parseBudget)
+            val incomePlans = plansDef.await().documents.filter { it.getString("month") == null }.map(::parseIncomePlan)
             val subscriptions = subsDef.await().documents.map(::parseSubscription)
             val payees = payeesDef.await().documents.map(::parsePayee)
             val trades = tradesDef.await().documents.map(::parseTrade)
@@ -214,7 +212,6 @@ class FirestoreStore(private val authManager: AuthManager) {
                 accounts = accounts,
                 categories = categories,
                 tags = tags,
-                transfers = transfers,
                 transactions = transactions,
                 tagLinks = tagLinks,
                 budgets = budgets,
@@ -277,14 +274,6 @@ class FirestoreStore(private val authManager: AuthManager) {
 
     fun deleteTag(batch: WriteBatch, uid: String, id: String) {
         batch.delete(userDoc(uid).collection("tags").document(id))
-    }
-
-    fun putTransfer(batch: WriteBatch, uid: String, entity: TransferEntity) {
-        batch.set(userDoc(uid).collection("transfers").document(entity.id), transferMap(entity))
-    }
-
-    fun deleteTransfer(batch: WriteBatch, uid: String, id: String) {
-        batch.delete(userDoc(uid).collection("transfers").document(id))
     }
 
     fun putTransaction(batch: WriteBatch, uid: String, entity: TransactionEntity, tagIds: List<String>) {
@@ -382,7 +371,6 @@ class FirestoreStore(private val authManager: AuthManager) {
 
     private fun settingsMap(s: SettingsEntity): Map<String, Any?> = mapOf(
         "displayCurrency" to s.displayCurrency,
-        "budgetMode" to s.budgetMode,
         "defaultAccountId" to s.defaultAccountId,
         "createdAt" to s.createdAt,
         "updatedAt" to s.updatedAt,
@@ -438,33 +426,23 @@ class FirestoreStore(private val authManager: AuthManager) {
         "updatedAt" to t.updatedAt,
     )
 
-    private fun transferMap(t: TransferEntity): Map<String, Any?> = mapOf(
-        "kind" to t.kind,
+    private fun transactionMap(t: TransactionEntity, tagIds: List<String>): Map<String, Any?> = mapOf(
+        "accountId" to t.accountId,
+        "categoryId" to t.categoryId,
+        "amount" to t.amount,
+        "occurredOn" to if (t.source == "subscription") t.occurredOn.take(10) else t.occurredOn,
+        "payee" to t.payee,
+        "notes" to t.notes,
+        "transferId" to t.transferId,
+        "feeTransferId" to t.feeTransferId,
+        "source" to t.source,
+        "tagIds" to tagIds.distinct().take(10),
         "createdAt" to t.createdAt,
+        "updatedAt" to t.updatedAt,
     )
-
-    private fun transactionMap(t: TransactionEntity, tagIds: List<String>): Map<String, Any?> {
-        val (date, time) = LedgerEngine.splitOccurrence(t.occurredOn)
-        return mapOf(
-            "accountId" to t.accountId,
-            "categoryId" to t.categoryId,
-            "amount" to t.amount,
-            "occurredOn" to date,
-            "occurredTime" to if (t.source == "subscription") null else time,
-            "payee" to t.payee,
-            "notes" to t.notes,
-            "transferId" to t.transferId,
-            "feeTransferId" to t.feeTransferId,
-            "source" to t.source,
-            "tagIds" to tagIds.distinct().take(10),
-            "createdAt" to t.createdAt,
-            "updatedAt" to t.updatedAt,
-        )
-    }
 
     private fun budgetMap(b: BudgetEntity): Map<String, Any?> = mapOf(
         "categoryId" to b.categoryId,
-        "month" to b.month,
         "amount" to if (b.percentBp != null) 0L else b.amount,
         "percentBp" to b.percentBp,
         "createdAt" to b.createdAt,
@@ -472,7 +450,6 @@ class FirestoreStore(private val authManager: AuthManager) {
     )
 
     private fun incomePlanMap(p: IncomePlanEntity): Map<String, Any?> = mapOf(
-        "month" to p.month,
         "amount" to p.amount,
         "mode" to p.mode,
         "grossAmount" to if (p.mode == "gross") p.grossAmount else null,
@@ -508,30 +485,25 @@ class FirestoreStore(private val authManager: AuthManager) {
         "updatedAt" to p.updatedAt.ifBlank { p.lastUsedAt },
     )
 
-    private fun tradeMap(t: TradeEntity): Map<String, Any?> {
-        val (date, time) = LedgerEngine.splitOccurrence(t.occurredOn)
-        return mapOf(
-            "accountId" to t.accountId,
-            "symbol" to t.symbol,
-            "kind" to t.kind,
-            "occurredOn" to date,
-            "occurredTime" to time,
-            "unitsE4" to t.units,
-            "priceE4" to t.price,
-            "gross" to t.gross,
-            "fees" to t.fees,
-            "transactionId" to t.transactionId,
-            "createdAt" to t.createdAt,
-            "updatedAt" to t.updatedAt,
-        )
-    }
+    private fun tradeMap(t: TradeEntity): Map<String, Any?> = mapOf(
+        "accountId" to t.accountId,
+        "symbol" to t.symbol,
+        "kind" to t.kind,
+        "occurredOn" to t.occurredOn,
+        "unitsE4" to t.units,
+        "priceE4" to t.price,
+        "gross" to t.gross,
+        "fees" to t.fees,
+        "transactionId" to t.transactionId,
+        "createdAt" to t.createdAt,
+        "updatedAt" to t.updatedAt,
+    )
 
     // --------------------------------------------------------------- parsers
 
     private fun parseSettings(doc: DocumentSnapshot): SettingsEntity = SettingsEntity(
         id = 0,
         displayCurrency = doc.getString("displayCurrency") ?: "PHP",
-        budgetMode = doc.getString("budgetMode") ?: "fixed",
         defaultAccountId = doc.getString("defaultAccountId"),
         createdAt = doc.getString("createdAt") ?: "",
         updatedAt = doc.getString("updatedAt") ?: "",
@@ -552,30 +524,24 @@ class FirestoreStore(private val authManager: AuthManager) {
         name = doc.getString("name") ?: "",
         sortOrder = (doc.getLong("sortOrder") ?: 0L).toInt(),
         archived = doc.getBoolean("archived") ?: false,
-        accountCount = 0,
         createdAt = doc.getString("createdAt") ?: "",
         updatedAt = doc.getString("updatedAt") ?: "",
     )
 
-    private fun parseAccount(doc: DocumentSnapshot): AccountEntity {
-        val sb = doc.getLong("startingBalance") ?: 0L
-        return AccountEntity(
-            id = doc.id,
-            name = doc.getString("name") ?: "",
-            typeId = doc.getString("typeId") ?: "",
-            typeName = null,
-            currency = doc.getString("currency") ?: "PHP",
-            logoUrl = doc.getString("logoUrl"),
-            logoInvertDark = doc.getBoolean("logoInvertDark") ?: false,
-            bank = doc.getString("bank"),
-            roundUpSource = doc.getBoolean("roundUpSource") ?: false,
-            startingBalance = sb,
-            balance = sb,
-            archived = doc.getBoolean("archived") ?: false,
-            createdAt = doc.getString("createdAt") ?: "",
-            updatedAt = doc.getString("updatedAt") ?: "",
-        )
-    }
+    private fun parseAccount(doc: DocumentSnapshot): AccountEntity = AccountEntity(
+        id = doc.id,
+        name = doc.getString("name") ?: "",
+        typeId = doc.getString("typeId") ?: "",
+        currency = doc.getString("currency") ?: "PHP",
+        logoUrl = doc.getString("logoUrl"),
+        logoInvertDark = doc.getBoolean("logoInvertDark") ?: false,
+        bank = doc.getString("bank"),
+        roundUpSource = doc.getBoolean("roundUpSource") ?: false,
+        startingBalance = doc.getLong("startingBalance") ?: 0L,
+        archived = doc.getBoolean("archived") ?: false,
+        createdAt = doc.getString("createdAt") ?: "",
+        updatedAt = doc.getString("updatedAt") ?: "",
+    )
 
     private fun parseCategory(doc: DocumentSnapshot): CategoryEntity = CategoryEntity(
         id = doc.id,
@@ -594,39 +560,31 @@ class FirestoreStore(private val authManager: AuthManager) {
         id = doc.id,
         name = doc.getString("name") ?: "",
         color = doc.getString("color") ?: "#64748b",
-        transactionCount = 0,
-        total = 0L,
         createdAt = doc.getString("createdAt") ?: "",
         updatedAt = doc.getString("updatedAt") ?: "",
     )
 
-    private fun parseTransfer(doc: DocumentSnapshot): TransferEntity = TransferEntity(
-        id = doc.id,
-        kind = doc.getString("kind") ?: "manual",
-        createdAt = doc.getString("createdAt") ?: "",
-    )
+    /** Reads unified `occurredOn`, while staying compatible with legacy docs that split `occurredTime`. */
+    private fun parseOccurrence(doc: DocumentSnapshot): String {
+        val raw = doc.getString("occurredOn") ?: ""
+        val time = doc.getString("occurredTime")
+        return if ('T' in raw || time.isNullOrBlank()) raw else "${raw}T$time"
+    }
 
     private fun parseTransaction(doc: DocumentSnapshot): Pair<TransactionEntity, List<String>> {
-        val date = doc.getString("occurredOn") ?: ""
-        val time = doc.getString("occurredTime")
         val source = doc.getString("source") ?: "manual"
         val rawTags = (doc.get("tagIds") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
         val entity = TransactionEntity(
             id = doc.id,
             accountId = doc.getString("accountId") ?: "",
-            accountName = null,
             categoryId = doc.getString("categoryId"),
-            categoryName = null,
-            categoryColor = null,
             amount = doc.getLong("amount") ?: 0L,
-            occurredOn = LedgerEngine.joinOccurrence(date, time),
+            occurredOn = parseOccurrence(doc),
             payee = doc.getString("payee") ?: "",
             notes = doc.getString("notes") ?: "",
             transferId = doc.getString("transferId"),
             feeTransferId = doc.getString("feeTransferId"),
             source = source,
-            automated = source == "subscription",
-            runningBalance = 0L,
             createdAt = doc.getString("createdAt") ?: "",
             updatedAt = doc.getString("updatedAt") ?: "",
         )
@@ -636,7 +594,6 @@ class FirestoreStore(private val authManager: AuthManager) {
     private fun parseBudget(doc: DocumentSnapshot): BudgetEntity = BudgetEntity(
         id = doc.id,
         categoryId = doc.getString("categoryId") ?: "",
-        month = doc.getString("month"),
         amount = doc.getLong("amount") ?: 0L,
         percentBp = doc.getLong("percentBp")?.toInt(),
         createdAt = doc.getString("createdAt") ?: "",
@@ -645,7 +602,6 @@ class FirestoreStore(private val authManager: AuthManager) {
 
     private fun parseIncomePlan(doc: DocumentSnapshot): IncomePlanEntity = IncomePlanEntity(
         id = doc.id,
-        month = doc.getString("month"),
         amount = doc.getLong("amount") ?: 0L,
         mode = doc.getString("mode") ?: "fixed",
         grossAmount = doc.getLong("grossAmount"),
@@ -656,10 +612,7 @@ class FirestoreStore(private val authManager: AuthManager) {
     private fun parseSubscription(doc: DocumentSnapshot): SubscriptionEntity = SubscriptionEntity(
         id = doc.id,
         accountId = doc.getString("accountId") ?: "",
-        accountName = null,
         categoryId = doc.getString("categoryId"),
-        categoryName = null,
-        categoryColor = null,
         amount = doc.getLong("amount") ?: 0L,
         payee = doc.getString("payee") ?: "",
         notes = doc.getString("notes") ?: "",
@@ -677,12 +630,8 @@ class FirestoreStore(private val authManager: AuthManager) {
         payee = doc.getString("payee") ?: "",
         kind = doc.getString("kind") ?: "expense",
         accountId = doc.getString("accountId"),
-        accountName = null,
         toAccountId = doc.getString("toAccountId"),
-        toAccountName = null,
         categoryId = doc.getString("categoryId"),
-        categoryName = null,
-        categoryColor = null,
         notes = doc.getString("notes") ?: "",
         usedCount = (doc.getLong("usedCount") ?: 1L).toInt(),
         lastUsedAt = doc.getString("lastUsedAt") ?: "",
@@ -690,32 +639,20 @@ class FirestoreStore(private val authManager: AuthManager) {
         updatedAt = doc.getString("updatedAt") ?: "",
     )
 
-    private fun parseTrade(doc: DocumentSnapshot): TradeEntity {
-        val kind = doc.getString("kind") ?: "buy"
-        val units = doc.getLong("unitsE4") ?: 0L
-        val price = doc.getLong("priceE4") ?: 0L
-        val gross = doc.getLong("gross")
-        val fees = doc.getLong("fees") ?: 0L
-        val date = doc.getString("occurredOn") ?: ""
-        val time = doc.getString("occurredTime")
-        return TradeEntity(
-            id = doc.id,
-            accountId = doc.getString("accountId") ?: "",
-            accountName = null,
-            symbol = doc.getString("symbol") ?: "",
-            name = null,
-            kind = kind,
-            occurredOn = LedgerEngine.joinOccurrence(date, time),
-            units = units,
-            price = price,
-            gross = gross,
-            fees = fees,
-            amount = dev.gavenda.yuuka.domain.tradeCash(kind, units, price, fees, gross),
-            transactionId = doc.getString("transactionId") ?: "",
-            createdAt = doc.getString("createdAt") ?: "",
-            updatedAt = doc.getString("updatedAt") ?: "",
-        )
-    }
+    private fun parseTrade(doc: DocumentSnapshot): TradeEntity = TradeEntity(
+        id = doc.id,
+        accountId = doc.getString("accountId") ?: "",
+        symbol = doc.getString("symbol") ?: "",
+        kind = doc.getString("kind") ?: "buy",
+        occurredOn = parseOccurrence(doc),
+        units = doc.getLong("unitsE4") ?: 0L,
+        price = doc.getLong("priceE4") ?: 0L,
+        gross = doc.getLong("gross"),
+        fees = doc.getLong("fees") ?: 0L,
+        transactionId = doc.getString("transactionId") ?: "",
+        createdAt = doc.getString("createdAt") ?: "",
+        updatedAt = doc.getString("updatedAt") ?: "",
+    )
 
     @Suppress("UNCHECKED_CAST")
     private fun parseSecuritiesDoc(doc: DocumentSnapshot): List<SecurityEntity> {
@@ -764,5 +701,44 @@ class FirestoreStore(private val authManager: AuthManager) {
         val rawGaps = doc.get("gaps") as? List<*> ?: emptyList<Any>()
         val gaps = rawGaps.mapNotNull { day -> (day as? String)?.let { StockPriceGapEntity(symbol, it) } }
         return prices to gaps
+    }
+
+    private data class DefaultProvision(
+        val settings: SettingsEntity,
+        val accountTypes: List<AccountTypeEntity>,
+        val categories: List<CategoryEntity>,
+    )
+
+    private fun defaultProvision(uid: String, now: String = Instant.now().toString()): DefaultProvision {
+        val settings = SettingsEntity(0, DEFAULT_CURRENCY, null, now, now)
+        val types = listOf("Checking", "Savings", "Cash", "Credit Card", "Investment", "Loan").mapIndexed { idx, name ->
+            AccountTypeEntity(Ids.stable(Ids.ACCOUNT_TYPE, uid, name), name, idx, false, now, now)
+        }
+        data class CatDef(val name: String, val kind: CategoryKind, val color: String, val sortOrder: Int, val children: List<String> = emptyList(), val system: String? = null)
+        val defs = listOf(
+            CatDef("Rent", CategoryKind.expense, PALETTE[0].light, 0),
+            CatDef("Groceries", CategoryKind.expense, PALETTE[1].light, 1, listOf("Supermarket", "Market")),
+            CatDef("Utilities", CategoryKind.expense, PALETTE[2].light, 2, listOf("Electricity", "Water", "Internet")),
+            CatDef("Transport", CategoryKind.expense, PALETTE[3].light, 3, listOf("Fuel", "Fares")),
+            CatDef("Dining Out", CategoryKind.expense, PALETTE[4].light, 4),
+            CatDef("Health", CategoryKind.expense, PALETTE[5].light, 5),
+            CatDef("Entertainment", CategoryKind.expense, PALETTE[6].light, 6),
+            CatDef("Miscellaneous", CategoryKind.expense, PALETTE[7].light, 7),
+            CatDef("Salary", CategoryKind.income, PALETTE[0].light, 0),
+            CatDef("Interest", CategoryKind.income, PALETTE[1].light, 1),
+            CatDef("Investments", CategoryKind.income, PALETTE[5].light, 2, system = SystemCategories.INVESTMENT_INCOME),
+            CatDef("Cashflow", CategoryKind.transfer, PALETTE[6].light, 0, listOf("Savings", "Debt Repayment")),
+            CatDef("Investments", CategoryKind.transfer, PALETTE[0].light, 1, system = SystemCategories.INVESTMENTS),
+        )
+        val categories = buildList {
+            for (def in defs) {
+                val parentId = Ids.stable(Ids.CATEGORY, uid, def.kind.name, def.name)
+                add(CategoryEntity(parentId, def.name, def.kind.name, def.color, def.sortOrder, false, null, now, now, def.system))
+                def.children.forEachIndexed { childIdx, childName ->
+                    add(CategoryEntity(Ids.stable(Ids.CATEGORY, uid, def.kind.name, def.name, childName), childName, def.kind.name, def.color, childIdx, false, parentId, now, now, null))
+                }
+            }
+        }
+        return DefaultProvision(settings, types, categories)
     }
 }

@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 data class AccountTypesUiState(val types: List<AccountType> = emptyList())
 
@@ -17,11 +16,6 @@ class AccountTypesViewModel(private val ledgerRepository: LedgerRepository) : Vi
     val uiState: StateFlow<AccountTypesUiState> = ledgerRepository.accountTypes
         .map(::AccountTypesUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AccountTypesUiState())
-
-    /** A type's count moves whenever an account is added or filed elsewhere, so the screen asks again each time it is shown. */
-    fun refresh() {
-        viewModelScope.launch { runCatching { ledgerRepository.refreshAccounts() } }
-    }
 
     /** New types go after the existing ones rather than at the top. */
     suspend fun create(name: String) {

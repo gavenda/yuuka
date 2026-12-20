@@ -21,8 +21,7 @@ import dev.gavenda.yuuka.data.model.Summary
 import dev.gavenda.yuuka.data.model.Tag
 import dev.gavenda.yuuka.data.model.Transaction
 import dev.gavenda.yuuka.data.model.TransactionTag
-import dev.gavenda.yuuka.domain.AmountVisibility
-import dev.gavenda.yuuka.domain.ThemePreference
+import dev.gavenda.yuuka.domain.AppPreferences
 import dev.gavenda.yuuka.domain.TransactionRow
 import dev.gavenda.yuuka.domain.mergeTransferRows
 import dev.gavenda.yuuka.ui.theme.YuukaTheme
@@ -31,7 +30,7 @@ import org.koin.dsl.module
 
 /**
  * What a screen needs around it to be drawn in an IDE preview: the theme, the snackbar host the app shell
- * normally provides, and the two local preferences a screen reads through Koin. Nothing here reaches the
+ * normally provides, and local preferences through Koin. Nothing here reaches the
  * network or a database — a previewed screen is handed its state directly.
  */
 @Composable
@@ -41,14 +40,16 @@ fun ScreenPreview(darkTheme: Boolean = false, content: @Composable () -> Unit) {
         application = {
             modules(
                 module {
-                    single { AmountVisibility(context) }
-                    single { ThemePreference(context) }
+                    single { AppPreferences(context) }
                 },
             )
         },
     ) {
         YuukaTheme(darkTheme = darkTheme) {
-            CompositionLocalProvider(LocalSnackbarHostState provides remember { SnackbarHostState() }) {
+            CompositionLocalProvider(
+                LocalAmountsHidden provides false,
+                LocalSnackbarHostState provides remember { SnackbarHostState() },
+            ) {
                 Surface(modifier = Modifier.fillMaxSize(), content = content)
             }
         }

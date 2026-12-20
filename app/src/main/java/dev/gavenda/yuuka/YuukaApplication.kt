@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import org.koin.android.ext.android.get
 import org.koin.android.ext.android.inject
 import org.koin.android.ext.koin.androidContext
 import org.koin.android.ext.koin.androidLogger
@@ -84,7 +85,7 @@ class YuukaApplication : Application(), SingletonImageLoader.Factory {
      * Account logos hosted on Wikimedia require a descriptive User-Agent.
      */
     override fun newImageLoader(context: Context): ImageLoader {
-        val client = OkHttpClient.Builder()
+        val client = get<OkHttpClient>().newBuilder()
             .addInterceptor { chain ->
                 chain.proceed(
                     chain.request().newBuilder()

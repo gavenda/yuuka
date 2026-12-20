@@ -1,45 +1,62 @@
 package dev.gavenda.yuuka.repository
 
 import dev.gavenda.yuuka.data.Ids
-import dev.gavenda.yuuka.data.local.Provisional
-import dev.gavenda.yuuka.data.local.dao.AccountDao
-import dev.gavenda.yuuka.data.local.dao.CategoryDao
-import dev.gavenda.yuuka.data.local.dao.SubscriptionDao
+import dev.gavenda.yuuka.data.local.YuukaDatabase
+import dev.gavenda.yuuka.data.local.entity.SubscriptionEntity
 import dev.gavenda.yuuka.data.local.toDomain
 import dev.gavenda.yuuka.data.model.Subscription
 import dev.gavenda.yuuka.data.remote.FirestoreStore
-import dev.gavenda.yuuka.domain.LedgerEngine
+import dev.gavenda.yuuka.domain.firstOccurrenceOnOrAfter
 import dev.gavenda.yuuka.domain.utcToday
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import java.time.Instant
 
-/**
- * Monthly schedules posted automatically on-device by [dev.gavenda.yuuka.sync.SubscriptionRunner].
- */
+/** Monthly schedules posted automatically on-device by [dev.gavenda.yuuka.sync.SubscriptionRunner]. */
 class SubscriptionRepository(
     private val firestore: FirestoreStore,
-    private val dao: SubscriptionDao,
-    private val accountDao: AccountDao,
-    private val categoryDao: CategoryDao,
+    database: YuukaDatabase,
     private val payeeRepository: PayeeRepository,
 ) {
-    val subscriptions: Flow<List<Subscription>> = dao.observeAll().map { list -> list.map { it.toDomain() } }
+    private val dao = database.subscriptionDao()
+    private val accountDao = database.accountDao()
+    private val categoryDao = database.categoryDao()
 
-    suspend fun refresh() {
-        // Synced as part of SyncRepository.fullSync().
-    }
+    val subscriptions: Flow<List<Subscription>> = combine(
+        dao.observeAll(),
+        accountDao.observeAll(),
+        categoryDao.observeAll(),
+    ) { subs, accounts, categories ->
+        val accNames = accounts.associate { it.id to it.name }
+        val catsById = categories.associateBy { it.id }
+        subs.map { s ->
+            val cat = s.categoryId?.let { catsById[it] }
+            s.toDomain(
+                accountName = accNames[s.accountId],
+                categoryName = cat?.name,
+                categoryColor = cat?.color,
+            )
+        }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun create(accountId: String, categoryId: String?, amount: Long, payee: String, notes: String, startOn: String) {
-        val id = Ids.new(Ids.SUBSCRIPTION)
-        val entity = Provisional.subscription(
-            id = id,
+        val now = Instant.now().toString()
+        val entity = SubscriptionEntity(
+            id = Ids.new(Ids.SUBSCRIPTION),
             accountId = accountId,
-            account = accountDao.byId(accountId),
-            category = categoryId?.let { categoryDao.byId(it) },
+            categoryId = categoryId,
             amount = amount,
             payee = payee,
             notes = notes,
             startOn = startOn,
+            dayOfMonth = startOn.substring(8, 10).toInt(),
+            nextRunOn = startOn,
+            lastRunOn = null,
+            enabled = true,
+            createdAt = now,
+            updatedAt = now,
         )
         dao.upsert(entity)
         firestore.commitAsync { uid, batch -> firestore.putSubscription(batch, uid, entity) }
@@ -56,17 +73,14 @@ class SubscriptionRepository(
         val current = dao.byId(id) ?: return
         val updated = current.copy(
             accountId = accountId,
-            accountName = accountDao.byId(accountId)?.name,
             categoryId = categoryId,
-            categoryName = categoryId?.let { categoryDao.byId(it)?.name },
-            categoryColor = categoryId?.let { categoryDao.byId(it)?.color },
             amount = amount,
             payee = payee,
             notes = notes,
             startOn = startOn ?: current.startOn,
             dayOfMonth = startOn?.substring(8, 10)?.toInt() ?: current.dayOfMonth,
             nextRunOn = startOn ?: current.nextRunOn,
-            updatedAt = Provisional.touchedAt(),
+            updatedAt = Instant.now().toString(),
         )
         dao.upsert(updated)
         firestore.commitAsync { uid, batch -> firestore.putSubscription(batch, uid, updated) }
@@ -85,14 +99,14 @@ class SubscriptionRepository(
         val nextRunOn = if (enabled && !current.enabled) {
             val todayStr = utcToday().toString()
             if (current.nextRunOn < todayStr) {
-                LedgerEngine.firstOccurrenceOnOrAfter(current.dayOfMonth, todayStr)
+                firstOccurrenceOnOrAfter(current.dayOfMonth, todayStr)
             } else {
                 current.nextRunOn
             }
         } else {
             current.nextRunOn
         }
-        val updated = current.copy(enabled = enabled, nextRunOn = nextRunOn, updatedAt = Provisional.touchedAt())
+        val updated = current.copy(enabled = enabled, nextRunOn = nextRunOn, updatedAt = Instant.now().toString())
         dao.upsert(updated)
         firestore.commitAsync { uid, batch -> firestore.putSubscription(batch, uid, updated) }
     }

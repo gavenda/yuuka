@@ -21,7 +21,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.gavenda.yuuka.ui.theme.Radius
+
+private val RADIUS_XS = 4.dp
+private val RADIUS_MD = 12.dp
+private val RADIUS_LG = 16.dp
 
 /** Where a row sits in the group it is drawn in, which is all its corners need to know. */
 enum class ItemPosition { Top, Middle, Bottom, Single }
@@ -50,7 +53,7 @@ val SegmentedGap: Dp = 2.dp
  * extra-small where it meets the row next to it. Rows lie [SegmentedGap] apart, so the block reads as one
  * block of separate pieces rather than a single card with dividers.
  */
-private fun groupedItemShape(position: ItemPosition, corner: Dp = Radius.lg, joint: Dp = Radius.xs): RoundedCornerShape = when (position) {
+private fun groupedItemShape(position: ItemPosition, corner: Dp = RADIUS_LG, joint: Dp = RADIUS_XS): RoundedCornerShape = when (position) {
     ItemPosition.Top -> RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = joint, bottomEnd = joint)
     ItemPosition.Middle -> RoundedCornerShape(joint)
     ItemPosition.Bottom -> RoundedCornerShape(topStart = joint, topEnd = joint, bottomStart = corner, bottomEnd = corner)
@@ -71,15 +74,15 @@ fun animatedGroupedItemShape(
     val focused by interactionSource.collectIsFocusedAsState()
     val hovered by interactionSource.collectIsHoveredAsState()
     val whole = when {
-        selected || pressed || focused -> Radius.lg
-        hovered -> Radius.md
+        selected || pressed || focused -> RADIUS_LG
+        hovered -> RADIUS_MD
         else -> null
     }
     val outerTop = position == ItemPosition.Top || position == ItemPosition.Single
     val outerBottom = position == ItemPosition.Bottom || position == ItemPosition.Single
     val spec = MaterialTheme.motionScheme.fastSpatialSpec<Dp>()
-    val top by animateDpAsState(whole ?: if (outerTop) Radius.lg else Radius.xs, spec)
-    val bottom by animateDpAsState(whole ?: if (outerBottom) Radius.lg else Radius.xs, spec)
+    val top by animateDpAsState(whole ?: if (outerTop) RADIUS_LG else RADIUS_XS, spec)
+    val bottom by animateDpAsState(whole ?: if (outerBottom) RADIUS_LG else RADIUS_XS, spec)
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
@@ -143,7 +146,7 @@ fun GroupedItem(
     val color by animateColorAsState(target, MaterialTheme.motionScheme.defaultEffectsSpec())
     val contentColor = MaterialTheme.colorScheme.contentColorFor(target)
     if (onClick == null) {
-        val shape = if (selected) RoundedCornerShape(Radius.lg) else groupedItemShape(position)
+        val shape = if (selected) RoundedCornerShape(RADIUS_LG) else groupedItemShape(position)
         Surface(modifier = modifier, shape = shape, color = color, contentColor = contentColor, content = content)
     } else {
         val interactionSource = remember { MutableInteractionSource() }

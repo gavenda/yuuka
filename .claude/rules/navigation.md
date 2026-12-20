@@ -135,11 +135,11 @@ which scrolls sideways and applies a change at once; pressing the button again p
 - **A row's actions are behind a swipe**: A list row shows no buttons of its own: pressing it is its main
 action, and what else can be done to it — delete, archive, adjust, pause — is revealed, as filled icon buttons (error-coloured when it destroys), by dragging the row
 left (`SwipeToRevealActions` on Android, `SwipeReveal.vue` on the web, where a held mouse drags as a finger
-does and the keyboard reaches the actions by Tab). Deleting what would take history with it, or cannot be
-undone from the list, asks first in a dialog; taking a label or a category off does not.
+does and the keyboard reaches the actions by Tab). Deleting an account, transaction, transfer, trade,
+subscription, category, or tag asks first in a dialog because it cannot be undone from the list.
 
 - **A confirmation says what it will do, and its buttons answer the question**: Deleting an account, a
-transaction or transfer, or a subscription, discarding a changed form and signing out each ask first, in
+transaction or transfer, a trade, a subscription, a category, or a tag, discarding a changed form and signing out each ask first, in
 Material's basic dialog with an icon above a centred headline (`AlertDialog`'s `icon` on Android; the `icon`
 prop of `AlertDialog.vue` on the web). The headline is the question, and the body is never empty: it says what
 goes with the action — the subscriptions that post to an account, both sides of a transfer, the unsent

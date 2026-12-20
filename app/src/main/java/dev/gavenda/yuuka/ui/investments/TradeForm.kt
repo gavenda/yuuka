@@ -4,7 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -24,6 +28,7 @@ import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.EtfExchanges
 import dev.gavenda.yuuka.domain.dividendTax
 import dev.gavenda.yuuka.domain.etfDividendTax
+import dev.gavenda.yuuka.domain.formatLocalTime
 import dev.gavenda.yuuka.domain.formatLongDate
 import dev.gavenda.yuuka.domain.ibkrFees
 import dev.gavenda.yuuka.domain.isEtf
@@ -76,6 +81,7 @@ fun TradeForm(
     state: InvestmentsUiState,
     onSave: suspend (TradeSubmission) -> Unit,
     onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     editing: Trade? = null,
     initialSymbol: String? = null,
     initialAccount: String? = null,
@@ -88,16 +94,21 @@ fun TradeForm(
     val editingFund = editing != null && isFund(editing.symbol)
     val editingEtf = editing != null && isEtf(editing.symbol)
 
-    var kind by remember { mutableStateOf(editing?.kind ?: TradeKinds.BUY) }
-    var symbol by remember { mutableStateOf(editing?.symbol ?: initialSymbol) }
-    var account by remember { mutableStateOf(editing?.accountId ?: initialAccount ?: state.brokerCash.keys.firstOrNull()) }
-    var date by remember { mutableStateOf(editing?.let { LocalDate.parse(it.occurredOn.take(10)) } ?: LocalDate.now()) }
+    var kind by rememberSaveable { mutableStateOf(editing?.kind ?: TradeKinds.BUY) }
+    var symbol by rememberSaveable { mutableStateOf(editing?.symbol ?: initialSymbol) }
+    var account by rememberSaveable { mutableStateOf(editing?.accountId ?: initialAccount ?: state.brokerCash.keys.firstOrNull()) }
+    var dateIso by rememberSaveable { mutableStateOf(editing?.occurredOn?.take(10) ?: LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)) }
+    val date = LocalDate.parse(dateIso)
     // A trade entered before times were kept has none, and stays without one unless it is given one.
-    var time by remember {
-        mutableStateOf(if (editing != null) timeOf(editing.occurredOn) else LocalTime.now().withSecond(0).withNano(0))
+    var timeIso by rememberSaveable {
+        mutableStateOf(
+            if (editing != null) timeOf(editing.occurredOn)?.format(TIME_FORMAT)
+            else LocalTime.now().withSecond(0).withNano(0).format(TIME_FORMAT),
+        )
     }
-    var units by remember { mutableStateOf(editing?.let { unitsInput(it.units) } ?: "") }
-    var price by remember {
+    val time = timeIso?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+    var units by rememberSaveable { mutableStateOf(editing?.let { unitsInput(it.units) } ?: "") }
+    var price by rememberSaveable {
         mutableStateOf(
             editing?.let { priceInput(it.price) }
                 ?: initialSymbol?.let { state.securitiesBySymbol[it] }?.let { priceInput(it.price) }
@@ -105,7 +116,7 @@ fun TradeForm(
         )
     }
     // A fund's subscription or redemption: the cash, as the trust bank said it.
-    var amount by remember {
+    var amount by rememberSaveable {
         mutableStateOf(
             if (editing != null && editingFund && editing.kind != TradeKinds.DIVIDEND) {
                 toDecimalString(tradeGross(editing.units, editing.price, editing.gross))
@@ -115,14 +126,16 @@ fun TradeForm(
         )
     }
     // A fund's fees, typed; an ETF's, filled in and editable; a stock's are worked out.
-    var typedFees by remember {
+    var typedFees by rememberSaveable {
         mutableStateOf(if (editing != null && (editingFund || editingEtf) && editing.fees > 0) toDecimalString(editing.fees) else "")
     }
-    var pickingDate by remember { mutableStateOf(false) }
+    var pickingDate by rememberSaveable { mutableStateOf(false) }
     // An ETF a search found that could not then be looked up (offline, or Yahoo unwell): said as the security's error.
-    var etfLookupFailed by remember { mutableStateOf(false) }
-    var pickingTime by remember { mutableStateOf(false) }
-    val opened = remember { listOf(kind, symbol, account, date, time, units, price, amount, typedFees) }
+    var etfLookupFailed by rememberSaveable { mutableStateOf(false) }
+    var pickingTime by rememberSaveable { mutableStateOf(false) }
+    val opened = rememberSaveable(
+        saver = listSaver<List<String?>, String?>(save = { it }, restore = { it }),
+    ) { listOf(kind, symbol, account, dateIso, timeIso, units, price, amount, typedFees) }
 
     val fund = symbol?.let { isFund(it) } ?: false
     val etf = symbol?.let { isEtf(it) } ?: false
@@ -134,7 +147,12 @@ fun TradeForm(
     // What the trade is in: its security's currency, which its account must hold.
     val currency = symbol?.let { state.currencyOf(it) }
     val currencyMark = currencySymbol(currency ?: "PHP")
-    val accounts = state.accounts.filter { currency == null || it.currency == currency }
+    // Keep the trade's own archived account pickable while editing so historical trades don't deadlock on Save.
+    val formAccounts = remember(state.allAccounts, state.accounts, editing?.accountId) {
+        val all = state.allAccounts.ifEmpty { state.accounts }
+        all.filter { !it.archived || it.id == editing?.accountId }
+    }
+    val accounts = formAccounts.filter { currency == null || it.currency == currency }
     val held = state.holdings.firstOrNull { it.symbol == symbol && it.position.accountId == account }
     // What can be sold now: what is held, plus what the sell being edited already takes out of it.
     val available = (held?.units ?: 0) +
@@ -143,8 +161,10 @@ fun TradeForm(
     // account or the date changes — and left as they are otherwise, since a sell after the ex-date still earns
     // the dividend on the shares it sold. An edit opens on the units it was saved with.
     val heldBefore = if (symbol != null && account != null) unitsHeldBefore(state.trades, account!!, symbol!!, date.toString()) else 0
-    val fillKey = listOf(kind, symbol, account, date)
-    var filledFor by remember { mutableStateOf(if (editing != null) fillKey else null) }
+    val fillKey = listOf(kind, symbol, account, dateIso)
+    var filledFor by rememberSaveable(
+        stateSaver = listSaver<List<String?>?, String?>(save = { it ?: emptyList() }, restore = { it.ifEmpty { null } }),
+    ) { mutableStateOf<List<String?>?>(if (editing != null) fillKey else null) }
     LaunchedEffect(fillKey) {
         if (kind == TradeKinds.DIVIDEND && filledFor != fillKey) units = if (heldBefore > 0) unitsInput(heldBefore) else ""
         filledFor = fillKey
@@ -157,8 +177,10 @@ fun TradeForm(
 
     // A fund's units follow its amount and NAVPU, as the trust bank works them out, whenever either changes; they
     // are left editable for a confirmation that rounded them otherwise. An edit opens on the units it was saved with.
-    val unitsKey = listOf(byAmount, symbol, amount, price)
-    var unitsFilledFor by remember { mutableStateOf(if (editing != null) unitsKey else null) }
+    val unitsKey = listOf(byAmount.toString(), symbol, amount, price)
+    var unitsFilledFor by rememberSaveable(
+        stateSaver = listSaver<List<String?>?, String?>(save = { it ?: emptyList() }, restore = { it.ifEmpty { null } }),
+    ) { mutableStateOf<List<String?>?>(if (editing != null) unitsKey else null) }
     LaunchedEffect(unitsKey) {
         if (byAmount && unitsFilledFor != unitsKey && amountValue != null && priceValue != null) {
             units = unitsInput(unitsFor(amountValue, priceValue))
@@ -169,8 +191,9 @@ fun TradeForm(
     // What a dividend can be paid on: each security in each account it was ever traded in, plus the one being
     // edited. Picking one picks its account too, so the account is named beside a security only where the same one
     // is in two accounts and the name is what tells them apart.
-    val dividendSources = remember(state.trades, state.securities, state.accounts, editing) {
-        val names = state.accounts.associate { it.id to it.name }
+    val archivedFormat = stringResource(R.string.name_archived, "%1\$s")
+    val dividendSources = remember(state.trades, state.securities, formAccounts, editing, archivedFormat) {
+        val names = formAccounts.associate { it.id to if (it.archived) archivedFormat.format(it.name) else it.name }
         val bySymbol = state.securities.associateBy { it.symbol }
         val pairs = (state.trades.map { it.accountId to it.symbol } + listOfNotNull(editing?.let { it.accountId to it.symbol }))
             .distinct()
@@ -184,29 +207,31 @@ fun TradeForm(
     }
     val dividendSource = "$account|$symbol"
 
-    val occurredOn = date.format(DateTimeFormatter.ISO_LOCAL_DATE) + (time?.let { "T" + it.format(TIME_FORMAT) } ?: "")
+    val occurredOn = dateIso + (time?.let { "T" + it.format(TIME_FORMAT) } ?: "")
     // A back-dated sell, or a buy edited down or moved after a sell that needs it, would sell more than is held.
-    val historyHolds = unitsValue == null || priceValue == null || symbol == null || account == null ||
-        positions(
-            state.trades.filter { it.id != editing?.id } + Trade(
-                id = editing?.id ?: "",
-                accountId = account!!,
-                symbol = symbol!!,
-                kind = kind,
-                occurredOn = occurredOn,
-                units = unitsValue,
-                price = priceValue,
-                gross = if (byAmount) amountValue else null,
-                fees = 0,
-                amount = 0,
-                transactionId = "",
-                createdAt = editing?.createdAt ?: Instant.now().toString(),
-            ),
-        ) != null
+    val historyHolds = remember(state.trades, editing?.id, account, symbol, kind, occurredOn, unitsValue, priceValue, byAmount, amountValue) {
+        unitsValue == null || priceValue == null || symbol == null || account == null ||
+            positions(
+                state.trades.filter { it.id != editing?.id } + Trade(
+                    id = editing?.id ?: "",
+                    accountId = account!!,
+                    symbol = symbol!!,
+                    kind = kind,
+                    occurredOn = occurredOn,
+                    units = unitsValue,
+                    price = priceValue,
+                    gross = if (byAmount) amountValue else null,
+                    fees = 0,
+                    amount = 0,
+                    transactionId = "",
+                    createdAt = editing?.createdAt ?: Instant.now().toString(),
+                ),
+            ) != null
+    }
 
     // The cash before fees: a fund's amount, or the units at the price.
     val gross = if (byAmount) amountValue else if (unitsValue != null && priceValue != null) valueOf(unitsValue, priceValue) else null
-    val bank = state.accounts.firstOrNull { it.id == account }?.bank
+    val bank = formAccounts.firstOrNull { it.id == account }?.bank
     val minCommission = Banks.minCommission(bank)
     val roundsUp = Banks.roundsFeesUp(bank)
     // What IBKR's schedule says an ETF trade costs, or its dividend has withheld: what the fees field is filled in with.
@@ -220,7 +245,7 @@ fun TradeForm(
     }
     // An ETF's fees follow what IBKR's schedule works out whenever that changes, so fees typed over it stand until
     // the shares, price or kind move it; an edit opens on the fees it was saved with. As the web's form does.
-    var feesFilledWith by remember { mutableStateOf(if (editing != null) etfFees else null) }
+    var feesFilledWith by rememberSaveable { mutableStateOf(if (editing != null) etfFees else null) }
     LaunchedEffect(etfFees) {
         if (etfFees != null && etfFees != feesFilledWith) {
             typedFees = if (etfFees > 0) toDecimalString(etfFees) else ""
@@ -250,7 +275,7 @@ fun TradeForm(
         "account",
         when {
             accounts.any { it.id == account } -> null
-            state.accounts.any { it.id == account } -> stringResource(R.string.error_account_currency, currency.orEmpty())
+            formAccounts.any { it.id == account } -> stringResource(R.string.error_account_currency, currency.orEmpty())
             else -> stringResource(if (fund) R.string.error_choose_account else R.string.error_choose_broker)
         },
     )
@@ -285,6 +310,10 @@ fun TradeForm(
         title = stringResource(if (editing != null) R.string.investments_edit_trade else R.string.investments_new_trade),
         onDismiss = onDismiss,
         onSave = submit@{
+            if (!form.valid(stockField, accountField, amountField, unitsField, priceField, feesField)) {
+                form.touchAll(stockField, accountField, amountField, unitsField, priceField, feesField)
+                return@submit
+            }
             val chosenSymbol = symbol ?: return@submit
             val chosenAccount = account ?: return@submit
             val count = unitsValue ?: return@submit
@@ -293,9 +322,9 @@ fun TradeForm(
                 onSave(TradeSubmission(chosenAccount, chosenSymbol, kind, occurredOn, count, each, if (byAmount) amountValue else null, fees))
             }
         },
-        saveEnabled = form.valid(stockField, accountField, amountField, unitsField, priceField, feesField),
+        saveEnabled = true,
         submitting = busy.isBusy("trade"),
-        dirty = listOf(kind, symbol, account, date, time, units, price, amount, typedFees) != opened,
+        dirty = listOf(kind, symbol, account, dateIso, timeIso, units, price, amount, typedFees) != opened,
     ) {
         ConnectedButtonGroup(
             options = KINDS,
@@ -333,7 +362,7 @@ fun TradeForm(
                     val holding = state.held.firstOrNull { it.symbol == picked.symbol }
                     if (holding != null) {
                         account = holding.position.accountId
-                    } else if (state.accounts.firstOrNull { it.id == account }?.currency != picked.currency) {
+                    } else if (formAccounts.firstOrNull { it.id == account }?.currency != picked.currency) {
                         account = state.accounts.firstOrNull { !it.archived && it.currency == picked.currency }?.id
                     }
                     price = priceInput(picked.price)
@@ -341,29 +370,34 @@ fun TradeForm(
             )
         }
 
-        if (kind != TradeKinds.DIVIDEND) DropdownField(
-            label = stringResource(if (fund) R.string.investments_label_fund_account else R.string.investments_label_broker),
-            value = state.accounts.firstOrNull { it.id == account }?.name ?: "",
-            options = accounts.map { SelectOption(it.id, it.name) },
-            onSelect = { account = it },
-            field = accountField,
-            hint = held?.takeIf { it.units > 0 }?.let { stringResource(R.string.investments_held_hint, unitsText(it.units)) },
-        )
+        if (kind != TradeKinds.DIVIDEND) {
+            val accountLabel = { acc: dev.gavenda.yuuka.data.model.Account ->
+                if (acc.archived) archivedFormat.format(acc.name) else acc.name
+            }
+            DropdownField(
+                label = stringResource(if (fund) R.string.investments_label_fund_account else R.string.investments_label_broker),
+                value = formAccounts.firstOrNull { it.id == account }?.let(accountLabel) ?: "",
+                options = accounts.map { SelectOption(it.id, accountLabel(it)) },
+                onSelect = { account = it },
+                field = accountField,
+                hint = held?.takeIf { it.units > 0 }?.let { stringResource(R.string.investments_held_hint, unitsText(it.units)) },
+            )
+        }
 
-        val localizedTime = remember { DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT) }
+        val use24Hour = rememberUse24Hour()
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PickerField(
-                value = formatLongDate(date.format(DateTimeFormatter.ISO_LOCAL_DATE)),
+                value = formatLongDate(dateIso),
                 label = stringResource(R.string.label_date),
                 onClick = { pickingDate = true },
                 modifier = Modifier.weight(1f),
             )
             PickerField(
-                value = time?.format(localizedTime) ?: "",
+                value = time?.let { formatLocalTime(it, use24Hour) } ?: "",
                 label = stringResource(R.string.label_time),
                 placeholder = stringResource(R.string.placeholder_optional),
                 onClick = { pickingTime = true },
-                onClear = { time = null },
+                onClear = { timeIso = null },
                 modifier = Modifier.weight(1f),
             )
         }
@@ -423,7 +457,10 @@ fun TradeForm(
                 onClick = {
                     units = unitsInput(available)
                     if (byAmount && priceValue != null) {
-                        amount = toDecimalString(valueOf(available, priceValue))
+                        val exactAmount = toDecimalString(valueOf(available, priceValue))
+                        amount = exactAmount
+                        // Keep exact available units rather than letting LaunchedEffect round them from centavos.
+                        unitsFilledFor = listOf(byAmount.toString(), symbol, exactAmount, price)
                     }
                 },
                 label = {
@@ -471,13 +508,38 @@ fun TradeForm(
         if (gross != null && unitsValue != null) {
             Breakdown(kind, fund, feesTyped, feesLabel, currency ?: "PHP", gross, fees, held, unitsValue, minCommission, roundsUp)
         }
+
+        if (editing != null && onDelete != null) {
+            TextButton(
+                onClick = onDelete,
+                enabled = !busy.isBusy("trade"),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+            ) {
+                Icon(
+                    painterResource(R.drawable.delete_48px),
+                    contentDescription = null,
+                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                )
+                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                Text(stringResource(R.string.investments_delete_trade))
+            }
+        }
     }
 
     if (pickingDate) {
-        YuukaDatePickerDialog(initial = date, onDismiss = { pickingDate = false }, onPicked = { date = it; pickingDate = false })
+        YuukaDatePickerDialog(
+            initial = date,
+            onDismiss = { pickingDate = false },
+            onPicked = { dateIso = it.format(DateTimeFormatter.ISO_LOCAL_DATE); pickingDate = false },
+        )
     }
     if (pickingTime) {
-        YuukaTimePickerDialog(initial = time ?: LocalTime.now(), onDismiss = { pickingTime = false }, onPicked = { time = it; pickingTime = false })
+        YuukaTimePickerDialog(
+            initial = time ?: LocalTime.now(),
+            onDismiss = { pickingTime = false },
+            onPicked = { timeIso = it.format(TIME_FORMAT); pickingTime = false },
+        )
     }
 }
 
@@ -504,7 +566,10 @@ private fun SecurityField(
     onClear: () -> Unit,
     onSelect: (Security) -> Unit,
 ) {
-    var query by remember(selected?.symbol) { mutableStateOf(selected?.let { pickerLabel(it) } ?: "") }
+    var query by rememberSaveable { mutableStateOf(selected?.let { pickerLabel(it) } ?: "") }
+    LaunchedEffect(selected?.symbol) {
+        if (selected != null) query = pickerLabel(selected)
+    }
     var open by remember { mutableStateOf(false) }
     var found by remember { mutableStateOf(emptyList<EtfMatch>()) }
     var searching by remember { mutableStateOf(false) }
@@ -554,6 +619,7 @@ private fun SecurityField(
                 query = it
                 open = true
                 onLookupFailed(false)
+                if (selected != null && it != pickerLabel(selected)) onClear()
             },
             label = stringResource(R.string.investments_label_security),
             singleLine = true,
@@ -638,11 +704,12 @@ private fun Breakdown(
                 }
                 else -> {
                     val lines = pseFees(gross, sell, minCommission, roundsUp)
-                    FigureRow(stringResource(R.string.investments_commission)) { MoneyText(lines.commission, style = MaterialTheme.typography.bodyLarge) }
-                    FigureRow(stringResource(R.string.investments_vat)) { MoneyText(lines.vat, style = MaterialTheme.typography.bodyLarge) }
-                    FigureRow(stringResource(R.string.investments_pse_fee)) { MoneyText(lines.pseFee, style = MaterialTheme.typography.bodyLarge) }
-                    FigureRow(stringResource(R.string.investments_sccp)) { MoneyText(lines.sccp, style = MaterialTheme.typography.bodyLarge) }
-                    if (sell) FigureRow(stringResource(R.string.investments_sales_tax)) { MoneyText(lines.salesTax, style = MaterialTheme.typography.bodyLarge) }
+                    val sign = if (sell) -1L else 1L
+                    FigureRow(stringResource(R.string.investments_commission)) { MoneyText(sign * lines.commission, style = MaterialTheme.typography.bodyLarge) }
+                    FigureRow(stringResource(R.string.investments_vat)) { MoneyText(sign * lines.vat, style = MaterialTheme.typography.bodyLarge) }
+                    FigureRow(stringResource(R.string.investments_pse_fee)) { MoneyText(sign * lines.pseFee, style = MaterialTheme.typography.bodyLarge) }
+                    FigureRow(stringResource(R.string.investments_sccp)) { MoneyText(sign * lines.sccp, style = MaterialTheme.typography.bodyLarge) }
+                    if (sell) FigureRow(stringResource(R.string.investments_sales_tax)) { MoneyText(-lines.salesTax, style = MaterialTheme.typography.bodyLarge) }
                 }
             }
             HorizontalDivider()

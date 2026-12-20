@@ -6,6 +6,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +17,8 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,12 +34,10 @@ import dev.gavenda.yuuka.domain.currencyName
 import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.LOGO_URL_MAX
 import dev.gavenda.yuuka.domain.PAYEE_MAX
-import dev.gavenda.yuuka.domain.formatMoney
 import dev.gavenda.yuuka.domain.isCurrencyCode
 import dev.gavenda.yuuka.domain.isHttpUrl
 import dev.gavenda.yuuka.domain.parseMoney
 import dev.gavenda.yuuka.domain.toDecimalString
-import dev.gavenda.yuuka.ui.common.rememberFormSwitch
 import dev.gavenda.yuuka.ui.common.*
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.ui.tooling.preview.Preview
@@ -70,15 +72,20 @@ internal fun AccountsScreenContent(
     val busy = rememberBusyState()
     val snackbarHostState = LocalSnackbarHostState.current
 
-    var editing by remember { mutableStateOf<Account?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var adjusting by remember { mutableStateOf<Account?>(null) }
-    var pendingDelete by remember { mutableStateOf<Account?>(null) }
-    // Beside a supporting pane the list stays usable, so opening another form asks first if this one has changes.
-    val switchForm = rememberFormSwitch()
-    // A form standing beside the list closes with the row it was editing, wherever that was deleted.
-    LaunchedEffect(state.accounts) { if (editing?.let { open -> state.accounts.none { it.id == open.id } } == true) editing = null }
-    var deleteError by remember { mutableStateOf<String?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
+    var adjustingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> state.accounts.firstOrNull { it.id == id } }
+    val adjusting = adjustingId?.let { id -> state.accounts.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.accounts.firstOrNull { it.id == id } }
+    LaunchedEffect(state.accounts, state.loaded) {
+        if (!state.loaded) return@LaunchedEffect
+        if (editingId != null && state.accounts.none { it.id == editingId }) editingId = null
+        if (adjustingId != null && state.accounts.none { it.id == adjustingId }) adjustingId = null
+        if (pendingDeleteId != null && state.accounts.none { it.id == pendingDeleteId }) pendingDeleteId = null
+    }
+    var deleteError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val accountRestoredMessage = stringResource(R.string.account_restored)
     val accountArchivedMessage = stringResource(R.string.account_archived)
@@ -86,6 +93,7 @@ internal fun AccountsScreenContent(
     val accountAddedMessage = stringResource(R.string.account_added)
     val accountDeletedMessage = stringResource(R.string.account_deleted)
     val balanceAdjustedMessage = stringResource(R.string.balance_adjusted)
+    val undoLabel = stringResource(R.string.action_undo)
     val couldNotDeleteAccountMessage = stringResource(R.string.could_not_delete_account)
     val deleteAccountTransactionsConfirmTemplate = stringResource(R.string.delete_account_transactions_confirm)
 
@@ -102,11 +110,11 @@ internal fun AccountsScreenContent(
         modifier = modifier.appBarScroll(scrollBehavior),
         // Bottom-bar destinations carry no title: the bar below already says where this is. Not month-scoped, so no month button.
         topBar = {
-            MonthSearchTopBar(
+            SearchTopBar(
                 search = searchFieldState,
                 searchHint = stringResource(R.string.search_accounts),
                 scrollBehavior = scrollBehavior,
-            ) {
+            ) { collapseSearch ->
                 WithSnackbarOverlay {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         if (state.matches.isEmpty()) {
@@ -131,7 +139,10 @@ internal fun AccountsScreenContent(
                         } else {
                             items(state.matches, key = { it.id }) { account ->
                                 ListItem(
-                                    onClick = { switchForm { creating = false; editing = account } },
+                                    onClick = {
+                                        collapseSearch()
+                                        creating = false; editingId = account.id
+                                    },
                                     modifier = Modifier.fillMaxWidth(),
                                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                                     content = { Text(if (account.archived) stringResource(R.string.name_archived, account.name) else account.name) },
@@ -148,7 +159,7 @@ internal fun AccountsScreenContent(
             ScreenFab(
                 label = stringResource(R.string.new_account),
                 icon = R.drawable.add_48px,
-                onClick = { switchForm { editing = null; creating = true } },
+                onClick = { editingId = null; creating = true },
             )
         },
     ) { padding ->
@@ -191,12 +202,18 @@ internal fun AccountsScreenContent(
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top,
                         ) {
                             Text(
                                 "${group.name} (${group.accounts.size})",
                                 style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f).semantics { heading() },
                             )
-                            MoneyText(group.total, tone = MoneyTone.SIGNED_ALERT, currency = group.currency, style = MaterialTheme.typography.titleMedium)
+                            Column(horizontalAlignment = Alignment.End) {
+                                group.totals.forEach { (currency, total) ->
+                                    MoneyText(total, tone = MoneyTone.SIGNED_ALERT, currency = currency, style = MaterialTheme.typography.titleMedium)
+                                }
+                            }
                         }
                     }
                     itemsIndexed(group.accounts, key = { _, account -> account.id }) { index, account ->
@@ -206,17 +223,22 @@ internal fun AccountsScreenContent(
                             position = positionInGroup(index, group.accounts.lastIndex),
                             archiving = busy.isBusy(archiveKey),
                             // The account whose form stands beside the list.
-                            selected = account.id == editing?.id,
-                            onEdit = { switchForm { creating = false; editing = account } },
-                            onAdjust = { adjusting = account },
+                            selected = account.id == editingId,
+                            onEdit = { creating = false; editingId = account.id },
+                            onAdjust = { adjustingId = account.id },
                             onToggleArchive = {
+                                val nextArchived = !account.archived
                                 busy.run(
                                     archiveKey,
                                     snackbarHostState,
                                     successMessage = if (account.archived) accountRestoredMessage else accountArchivedMessage,
-                                ) { onSetArchived(account.id, !account.archived) }
+                                    actionLabel = undoLabel,
+                                    onAction = {
+                                        busy.run(archiveKey, snackbarHostState) { onSetArchived(account.id, !nextArchived) }
+                                    },
+                                ) { onSetArchived(account.id, nextArchived) }
                             },
-                            onDelete = { pendingDelete = account },
+                            onDelete = { pendingDeleteId = account.id },
                         )
                     }
                 }
@@ -240,9 +262,13 @@ internal fun AccountsScreenContent(
     if (creating || editing != null) key(editing?.id) {
         val formKey = "account-form"
         val submitting = busy.isBusy(formKey)
+        // Keep the account's own archived type pickable while editing so it doesn't deadlock on Save.
+        val formTypes = remember(state.accountTypes, editing?.typeId) {
+            state.accountTypes.filter { !it.archived || it.id == editing?.typeId }
+        }
         AccountFormContent(
             account = editing,
-            accountTypes = state.accountTypes.filter { !it.archived },
+            accountTypes = formTypes,
             displayCurrency = state.displayCurrency,
             submitting = submitting,
             onSave = { submission ->
@@ -251,10 +277,10 @@ internal fun AccountsScreenContent(
                     formKey,
                     snackbarHostState,
                     successMessage = if (editing != null) accountUpdatedMessage else accountAddedMessage,
-                    onSuccess = { creating = false; editing = null },
+                    onSuccess = { creating = false; editingId = null },
                 ) { onSaveAccount(id, submission) }
             },
-            onCancel = { creating = false; editing = null },
+            onCancel = { creating = false; editingId = null },
         )
     }
 
@@ -266,11 +292,11 @@ internal fun AccountsScreenContent(
             account = toAdjust,
             submitting = submitting,
             onSave = { balance, payee ->
-                busy.run(adjustKey, snackbarHostState, successMessage = balanceAdjustedMessage, onSuccess = { adjusting = null }) {
+                busy.run(adjustKey, snackbarHostState, successMessage = balanceAdjustedMessage, onSuccess = { adjustingId = null }) {
                     onAdjustBalance(toAdjust.id, balance, payee)
                 }
             },
-            onCancel = { adjusting = null },
+            onCancel = { adjustingId = null },
         )
     }
 
@@ -287,7 +313,7 @@ internal fun AccountsScreenContent(
                 busy.launch(deleteKey) {
                     try {
                         onDeleteAccount(toDelete.id, deleteError != null)
-                        pendingDelete = null
+                        pendingDeleteId = null
                         deleteError = null
                         snackbarHostState.showSnackbar(accountDeletedMessage)
                     } catch (e: ApiError) {
@@ -295,14 +321,14 @@ internal fun AccountsScreenContent(
                             deleteError = deleteAccountTransactionsConfirmTemplate.format(toDelete.name)
                         } else {
                             // Closed first: the dialog has no snackbar host, so the message shows on the screen.
-                            pendingDelete = null
+                            pendingDeleteId = null
                             deleteError = null
                             snackbarHostState.showSnackbar(e.message ?: couldNotDeleteAccountMessage)
                         }
                     }
                 }
             },
-            onDismiss = { pendingDelete = null; deleteError = null },
+            onDismiss = { pendingDeleteId = null; deleteError = null },
         )
     }
 }
@@ -384,16 +410,18 @@ private fun AccountFormContent(
     onSave: (AccountSubmission) -> Unit,
     onCancel: () -> Unit,
 ) {
-    var name by remember { mutableStateOf(account?.name ?: "") }
-    var typeId by remember { mutableStateOf(account?.typeId ?: accountTypes.firstOrNull()?.id ?: "") }
-    var currency by remember { mutableStateOf(account?.currency ?: displayCurrency) }
-    var startingBalance by remember { mutableStateOf(account?.let { toDecimalString(it.startingBalance) } ?: "0.00") }
+    var name by rememberSaveable { mutableStateOf(account?.name ?: "") }
+    var typeId by rememberSaveable { mutableStateOf(account?.typeId ?: accountTypes.firstOrNull { !it.archived }?.id ?: accountTypes.firstOrNull()?.id ?: "") }
+    var currency by rememberSaveable { mutableStateOf(account?.currency ?: displayCurrency) }
+    var startingBalance by rememberSaveable { mutableStateOf(account?.let { toDecimalString(it.startingBalance) } ?: "0.00") }
     // A preset bank's key, or null for Custom — only Custom takes a logo URL of its own.
-    var bank by remember { mutableStateOf(account?.bank) }
-    var logoUrl by remember { mutableStateOf(account?.logoUrl ?: "") }
-    var invertDark by remember { mutableStateOf(account?.logoInvertDark ?: false) }
+    var bank by rememberSaveable { mutableStateOf(account?.bank) }
+    var logoUrl by rememberSaveable { mutableStateOf(account?.logoUrl ?: "") }
+    var invertDark by rememberSaveable { mutableStateOf(account?.logoInvertDark ?: false) }
     // What the form opened with, so that closing it can tell an entry from an untouched form.
-    val opened = remember { listOf(name, typeId, currency, startingBalance, bank, logoUrl, invertDark) }
+    val opened = rememberSaveable(
+        saver = listSaver<List<String?>, String?>(save = { it }, restore = { it }),
+    ) { listOf(name, typeId, currency, startingBalance, bank, logoUrl, invertDark.toString()) }
     val custom = bank == null
     val customLabel = stringResource(R.string.bank_custom)
     // Every field's problem is worked out from what it holds now, and shown once its field has been left or a save tried.
@@ -425,6 +453,10 @@ private fun AccountFormContent(
         title = stringResource(if (account != null) R.string.edit_account else R.string.new_account),
         onDismiss = onCancel,
         onSave = submit@{
+            if (!form.valid(nameField, typeField, balanceField, currencyField, logoField)) {
+                form.touchAll(nameField, typeField, balanceField, currencyField, logoField)
+                return@submit
+            }
             val balance = startingBalanceMinor ?: return@submit
             // A preset bank's logo is its own, so a URL typed under Custom before switching is not kept.
             onSave(
@@ -439,16 +471,18 @@ private fun AccountFormContent(
                 ),
             )
         },
-        saveEnabled = form.valid(nameField, typeField, balanceField, currencyField, logoField),
+        saveEnabled = true,
         submitting = submitting,
-        dirty = listOf(name, typeId, currency, startingBalance, bank, logoUrl, invertDark) != opened,
+        dirty = listOf(name, typeId, currency, startingBalance, bank, logoUrl, invertDark.toString()) != opened,
     ) {
         YuukaTextField(value = name, onValueChange = { name = it }, label = stringResource(R.string.label_name), singleLine = true, field = nameField)
 
+        val archivedFormat = stringResource(R.string.name_archived, "%1\$s")
+        val typeLabel = { type: AccountType -> if (type.archived) archivedFormat.format(type.name) else type.name }
         DropdownField(
             label = stringResource(R.string.label_type),
-            value = accountTypes.firstOrNull { it.id == typeId }?.name ?: "",
-            options = accountTypes.map { SelectOption(it.id, it.name) },
+            value = accountTypes.firstOrNull { it.id == typeId }?.let(typeLabel) ?: "",
+            options = accountTypes.map { SelectOption(it.id, typeLabel(it)) },
             onSelect = { typeId = it },
             field = typeField,
         )
@@ -508,8 +542,8 @@ private fun AccountFormContent(
 
 @Composable
 private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (Long, String) -> Unit, onCancel: () -> Unit) {
-    var balance by remember { mutableStateOf(toDecimalString(account.balance)) }
-    var payee by remember { mutableStateOf("") }
+    var balance by rememberSaveable { mutableStateOf(toDecimalString(account.balance)) }
+    var payee by rememberSaveable { mutableStateOf("") }
     val form = rememberFormValidation()
     val targetMinor = parseMoney(balance)
     val difference = targetMinor?.let { it - account.balance }
@@ -532,7 +566,7 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
-                    stringResource(R.string.adjust_balance_description, account.name, formatMoney(account.balance, account.currency)),
+                    stringResource(R.string.adjust_balance_description, account.name, displayMoney(account.balance, account.currency)),
                     style = MaterialTheme.typography.bodyMedium,
                 )
 
@@ -551,7 +585,7 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
                     Text(
                         stringResource(
                             if (difference > 0) R.string.adjust_balance_logs_income else R.string.adjust_balance_logs_expense,
-                            formatMoney(kotlin.math.abs(difference), account.currency),
+                            displayMoney(kotlin.math.abs(difference), account.currency),
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -591,7 +625,7 @@ private fun AccountAdjustDialog(account: Account, submitting: Boolean, onSave: (
 private fun AccountsScreenPreview() {
     ScreenPreview {
         AccountsScreenContent(
-            AccountsUiState(accounts = PreviewData.accounts, accountTypes = PreviewData.accountTypes, netWorth = PreviewData.summary.netWorth, loaded = true),
+            AccountsUiState(accounts = PreviewData.accounts, accountTypes = PreviewData.accountTypes, loaded = true),
         )
     }
 }

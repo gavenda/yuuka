@@ -36,8 +36,13 @@ class FormValidation {
     /** Describes one field for this composition: [problem] is what is wrong with its value now, or null. */
     fun field(key: String, problem: String?): FieldState = FieldState(this, key, problem)
 
-    /** Whether nothing is wrong with any of [fields], touched or not: what a save button's `enabled` is. */
+    /** Whether nothing is wrong with any of [fields], touched or not. */
     fun valid(vararg fields: FieldState): Boolean = fields.all { it.problem == null }
+
+    /** Marks every field in [fields] as visited so all current problems surface immediately on a Save tap. */
+    fun touchAll(vararg fields: FieldState) {
+        fields.forEach { touch(it.key) }
+    }
 
     internal fun touch(key: String) {
         touched[key] = true

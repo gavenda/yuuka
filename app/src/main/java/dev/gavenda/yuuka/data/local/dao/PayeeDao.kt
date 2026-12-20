@@ -12,9 +12,6 @@ interface PayeeDao {
     @Query("SELECT * FROM payees ORDER BY usedCount DESC, lastUsedAt DESC")
     suspend fun all(): List<PayeeEntity>
 
-    @Query("SELECT * FROM payees WHERE payee = :payee COLLATE NOCASE LIMIT 1")
-    suspend fun byNameIgnoreCase(payee: String): PayeeEntity?
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(payee: PayeeEntity)
 

@@ -113,7 +113,7 @@ class AuthManager(private val context: Context) {
         }
     }
 
-    fun logout(activity: Activity) {
+    fun logout() {
         scope.launch {
             auth.signOut()
             runCatching { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }

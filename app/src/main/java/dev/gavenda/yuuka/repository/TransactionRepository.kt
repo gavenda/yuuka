@@ -1,24 +1,29 @@
 package dev.gavenda.yuuka.repository
 
 import dev.gavenda.yuuka.data.Ids
-import dev.gavenda.yuuka.data.local.Provisional
-import dev.gavenda.yuuka.data.local.dao.*
+import dev.gavenda.yuuka.data.local.YuukaDatabase
 import dev.gavenda.yuuka.data.local.entity.TransactionEntity
 import dev.gavenda.yuuka.data.local.entity.TransactionTagEntity
-import dev.gavenda.yuuka.data.local.entity.TransferEntity
 import dev.gavenda.yuuka.data.local.entity.toDomain
 import dev.gavenda.yuuka.data.local.toDomain
 import dev.gavenda.yuuka.data.model.Transaction
 import dev.gavenda.yuuka.data.model.TransactionFilters
-import dev.gavenda.yuuka.data.model.TransactionPage
 import dev.gavenda.yuuka.data.model.UNCATEGORIZED_FILTER_ID
 import dev.gavenda.yuuka.data.remote.ApiError
+import dev.gavenda.yuuka.data.remote.ExchangeRate
 import dev.gavenda.yuuka.data.remote.FirestoreStore
 import dev.gavenda.yuuka.data.remote.FxClient
-import dev.gavenda.yuuka.data.remote.dto.ExchangeRate
+import dev.gavenda.yuuka.domain.LedgerEngine
+import dev.gavenda.yuuka.domain.ROUND_UP_PAYEE
 import dev.gavenda.yuuka.domain.positions
+import dev.gavenda.yuuka.domain.roundUpFor
+import dev.gavenda.yuuka.domain.transferName
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import java.time.Instant
 
 /** What a transfer cost, in the source account's currency: an ordinary expense under a standard category. */
 data class TransferFee(val amount: Long, val categoryId: String?)
@@ -32,21 +37,57 @@ const val TRANSFER_FEE_PAYEE = "Transfer fee"
 class TransactionRepository(
     private val firestore: FirestoreStore,
     private val fxClient: FxClient,
-    private val syncRepository: SyncRepository,
     private val payeeRepository: PayeeRepository,
-    private val dao: TransactionDao,
-    private val transferDao: TransferDao,
-    private val accountDao: AccountDao,
-    private val categoryDao: CategoryDao,
-    private val roundUpRuleDao: RoundUpRuleDao,
-    private val investmentDao: InvestmentDao,
+    database: YuukaDatabase,
 ) {
-    private suspend fun storeLocal(rows: List<TransactionEntity>, tagIds: List<String>) =
-        dao.saveLocal(rows, rows.flatMap { row -> tagIds.map { TransactionTagEntity(row.id, it) } })
+    private val dao = database.transactionDao()
+    private val accountDao = database.accountDao()
+    private val categoryDao = database.categoryDao()
+    private val roundUpRuleDao = database.roundUpRuleDao()
+    private val investmentDao = database.investmentDao()
 
-    fun observePage(filters: TransactionFilters, limit: Int, offset: Int = 0): Flow<List<Transaction>> {
-        return dao.observePage(
-            month = filters.month,
+    private val runningBalances: Flow<Map<String, Long>> = combine(
+        accountDao.observeAll(),
+        dao.observeAll(),
+    ) { accounts, transactions ->
+        LedgerEngine.computeRunningBalances(accounts, transactions)
+    }.conflate().flowOn(Dispatchers.Default)
+
+    private fun newTransaction(
+        id: String,
+        accountId: String,
+        categoryId: String?,
+        amount: Long,
+        occurredOn: String,
+        payee: String,
+        notes: String,
+        transferId: String? = null,
+        feeTransferId: String? = null,
+        source: String = "manual",
+        createdAt: String? = null,
+    ): TransactionEntity {
+        val now = Instant.now().toString()
+        return TransactionEntity(
+            id = id,
+            accountId = accountId,
+            categoryId = categoryId,
+            amount = amount,
+            occurredOn = occurredOn,
+            payee = payee,
+            notes = notes,
+            transferId = transferId,
+            feeTransferId = feeTransferId,
+            source = source,
+            createdAt = createdAt ?: now,
+            updatedAt = now,
+        )
+    }
+
+    private suspend fun storeLocal(rows: List<TransactionEntity>, tagIds: List<String>) =
+        dao.upsert(rows, rows.flatMap { row -> tagIds.map { TransactionTagEntity(row.id, it) } })
+
+    fun observeFiltered(filters: TransactionFilters): Flow<List<Transaction>> = combine(
+        dao.observeFiltered(
             filterAccounts = filters.accountIds.isNotEmpty(),
             accountIds = filters.accountIds.toList(),
             filterCategories = filters.categoryIds.isNotEmpty(),
@@ -55,33 +96,23 @@ class TransactionRepository(
             filterTags = filters.tagIds.isNotEmpty(),
             tagIds = filters.tagIds.toList(),
             search = filters.search?.takeIf { it.isNotBlank() },
-            limit = limit,
-            offset = offset,
-        ).map { list -> list.map { it.toDomain() } }
-    }
-
-    private suspend fun countMatching(filters: TransactionFilters): Int = dao.countPage(
-        month = filters.month,
-        filterAccounts = filters.accountIds.isNotEmpty(),
-        accountIds = filters.accountIds.toList(),
-        filterCategories = filters.categoryIds.isNotEmpty(),
-        categoryIds = (filters.categoryIds - UNCATEGORIZED_FILTER_ID).toList(),
-        categoryNone = UNCATEGORIZED_FILTER_ID in filters.categoryIds,
-        filterTags = filters.tagIds.isNotEmpty(),
-        tagIds = filters.tagIds.toList(),
-        search = filters.search?.takeIf { it.isNotBlank() },
-    )
-
-    /** Answers the filtered total immediately from Room (all user transactions are kept locally). */
-    suspend fun refreshPage(filters: TransactionFilters, limit: Int, offset: Int): TransactionPage {
-        val total = countMatching(filters)
-        val count = (total - offset).coerceIn(0, limit)
-        return TransactionPage(transactions = List(count) { placeholderTxn() }, total = total, limit = limit, offset = offset)
-    }
-
-    suspend fun resync(filters: TransactionFilters, loaded: Int): Pair<Int, Int> {
-        val total = countMatching(filters)
-        return total to minOf(total, loaded.coerceAtLeast(50))
+        ),
+        accountDao.observeAll(),
+        categoryDao.observeAll(),
+        runningBalances,
+    ) { list, accounts, categories, balances ->
+        val accountNames = accounts.associate { it.id to it.name }
+        val categoryById = categories.associateBy { it.id }
+        list.map { item ->
+            val txn = item.transaction
+            val cat = txn.categoryId?.let { categoryById[it] }
+            item.toDomain(
+                accountName = accountNames[txn.accountId],
+                categoryName = cat?.name,
+                categoryColor = cat?.color,
+                runningBalance = balances[txn.id] ?: 0L,
+            )
+        }
     }
 
     /** Returns the "Save the Change" round-up this create triggered, if any — its destination-account leg. */
@@ -94,26 +125,18 @@ class TransactionRepository(
         notes: String,
         tagIds: List<String>,
     ): Transaction? {
-        val id = Ids.new(Ids.TRANSACTION)
-        val account = accountDao.byId(accountId)
-        val category = categoryId?.let { categoryDao.byId(it) }
-
-        val row = Provisional.transaction(id, accountId, account, category, amount, occurredOn, payee, notes)
+        val row = newTransaction(Ids.new(Ids.TRANSACTION), accountId, categoryId, amount, occurredOn, payee, notes)
         val roundUpIds = Triple(Ids.new(Ids.TRANSFER), Ids.new(Ids.TRANSACTION), Ids.new(Ids.TRANSACTION))
         val roundUp = buildRoundUp(row, roundUpIds)
 
-        storeLocal(listOfNotNull(row, roundUp?.first, roundUp?.second), tagIds)
-        val roundUpTransfer = if (roundUp != null) {
-            dao.deleteTagLinks(listOf(roundUp.first.id, roundUp.second.id))
-            TransferEntity(roundUpIds.first, "round_up", row.createdAt).also { transferDao.upsert(it) }
-        } else {
-            null
-        }
+        dao.upsert(
+            transactions = listOfNotNull(row, roundUp?.first, roundUp?.second),
+            links = tagIds.map { TransactionTagEntity(row.id, it) },
+        )
 
         firestore.commitAsync { uid, batch ->
             firestore.putTransaction(batch, uid, row, tagIds)
-            if (roundUp != null && roundUpTransfer != null) {
-                firestore.putTransfer(batch, uid, roundUpTransfer)
+            if (roundUp != null) {
                 firestore.putTransaction(batch, uid, roundUp.first, emptyList())
                 firestore.putTransaction(batch, uid, roundUp.second, emptyList())
             }
@@ -126,9 +149,10 @@ class TransactionRepository(
             categoryId = categoryId,
             notes = notes,
         )
-        syncRepository.recomputeLocalLedger()
 
-        return roundUp?.second?.toDomain(emptyList())
+        return roundUp?.second?.let { destLeg ->
+            destLeg.toDomain(accountName = accountDao.byId(destLeg.accountId)?.name)
+        }
     }
 
     private suspend fun buildRoundUp(
@@ -142,31 +166,28 @@ class TransactionRepository(
         val source = accountDao.byId(purchase.accountId) ?: return null
         if (!source.roundUpSource || purchase.accountId == destinationId) return null
 
-        val amount = Provisional.roundUpFor(purchase.amount, rule.roundTo)
+        val amount = roundUpFor(purchase.amount, rule.roundTo)
         if (amount <= 0) return null
 
-        val category = rule.categoryId?.let { categoryDao.byId(it) }
         val (transferId, fromId, toId) = ids
 
-        return Provisional.transaction(
+        return newTransaction(
             id = fromId,
             accountId = purchase.accountId,
-            account = source,
-            category = category,
+            categoryId = rule.categoryId,
             amount = -amount,
             occurredOn = purchase.occurredOn,
-            payee = Provisional.ROUND_UP_PAYEE,
+            payee = ROUND_UP_PAYEE,
             notes = "",
             transferId = transferId,
             source = "round_up",
-        ) to Provisional.transaction(
+        ) to newTransaction(
             id = toId,
             accountId = destinationId,
-            account = accountDao.byId(destinationId),
-            category = category,
+            categoryId = rule.categoryId,
             amount = amount,
             occurredOn = purchase.occurredOn,
-            payee = Provisional.ROUND_UP_PAYEE,
+            payee = ROUND_UP_PAYEE,
             notes = "",
             transferId = transferId,
             source = "round_up",
@@ -185,11 +206,10 @@ class TransactionRepository(
     ) {
         val existing = dao.byId(id)
         val effectiveOccurredOn = if (existing?.source == "subscription") occurredOn.take(10) else occurredOn
-        val row = Provisional.transaction(
+        val row = newTransaction(
             id = id,
             accountId = accountId,
-            account = accountDao.byId(accountId),
-            category = categoryId?.let { categoryDao.byId(it) },
+            categoryId = categoryId,
             amount = amount,
             occurredOn = effectiveOccurredOn,
             payee = payee,
@@ -197,9 +217,7 @@ class TransactionRepository(
             transferId = existing?.transferId,
             feeTransferId = existing?.feeTransferId,
             source = existing?.source ?: "manual",
-        ).copy(
-            automated = existing?.automated ?: false,
-            createdAt = existing?.createdAt ?: Provisional.touchedAt(),
+            createdAt = existing?.createdAt,
         )
         storeLocal(listOf(row), tagIds)
 
@@ -213,21 +231,19 @@ class TransactionRepository(
                 notes = notes,
             )
         }
-        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun adjustAccountBalance(accountId: String, balance: Long, occurredOn: String, payee: String, notes: String) {
         val account = accountDao.byId(accountId) ?: throw ApiError(404, "Account not found.")
-        val difference = balance - account.balance
+        val currentBalance = account.startingBalance + dao.byAccountId(accountId).sumOf { it.amount }
+        val difference = balance - currentBalance
         if (difference == 0L) throw ApiError(400, "Account is already at that balance.")
-        val id = Ids.new(Ids.TRANSACTION)
         val finalPayee = payee.ifBlank { "Balance adjustment" }
 
-        val row = Provisional.transaction(
-            id = id,
+        val row = newTransaction(
+            id = Ids.new(Ids.TRANSACTION),
             accountId = accountId,
-            account = account,
-            category = null,
+            categoryId = null,
             amount = difference,
             occurredOn = occurredOn,
             payee = finalPayee,
@@ -245,7 +261,6 @@ class TransactionRepository(
                 notes = notes,
             )
         }
-        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun createTransfer(
@@ -265,21 +280,18 @@ class TransactionRepository(
         val toId = Ids.new(Ids.TRANSACTION)
         val feeId = fee?.let { Ids.new(Ids.TRANSACTION) }
 
-        val legs = legsFor(transferId, fromId, toId, fromAccountId, toAccountId, categoryId, amount, toAmount, occurredOn, payee, notes)
-        val transfer = TransferEntity(transferId, "manual", legs.first().createdAt)
-        transferDao.upsert(transfer)
+        val derivedName = transferName(accountDao.byId(fromAccountId)?.name, accountDao.byId(toAccountId)?.name)
+        val legs = legsFor(transferId, fromId, toId, fromAccountId, toAccountId, categoryId, amount, toAmount, occurredOn, payee, derivedName, notes)
         storeLocal(legs, tagIds)
 
         val feeRow = fee?.let { storeFee(feeId!!, transferId, fromAccountId, it, occurredOn) }
 
         firestore.commitAsync { uid, batch ->
-            firestore.putTransfer(batch, uid, transfer)
             legs.forEach { firestore.putTransaction(batch, uid, it, tagIds) }
             feeRow?.let { firestore.putTransaction(batch, uid, it, emptyList()) }
         }
 
         // Only remember a transfer's payee when the user actually typed one (never the composed `A → B`).
-        val derivedName = Provisional.transferName(accountDao.byId(fromAccountId), accountDao.byId(toAccountId))
         val trimmedPayee = payee.trim()
         if (trimmedPayee.isNotEmpty() && trimmedPayee != derivedName) {
             payeeRepository.remember(
@@ -291,7 +303,6 @@ class TransactionRepository(
                 notes = notes,
             )
         }
-        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun updateTransfer(
@@ -316,7 +327,8 @@ class TransactionRepository(
         val existingFee = knownFeeId?.let { dao.byId(it) } ?: dao.feeOf(transferId)
         val feeId = existingFee?.id ?: Ids.new(Ids.TRANSACTION)
 
-        val rawLegs = legsFor(transferId, fromId, toId, fromAccountId, toAccountId, categoryId, amount, toAmount, occurredOn, payee, notes)
+        val derivedName = transferName(accountDao.byId(fromAccountId)?.name, accountDao.byId(toAccountId)?.name)
+        val rawLegs = legsFor(transferId, fromId, toId, fromAccountId, toAccountId, categoryId, amount, toAmount, occurredOn, payee, derivedName, notes)
         val legs = listOf(
             rawLegs[0].copy(
                 createdAt = existingFrom?.createdAt ?: rawLegs[0].createdAt,
@@ -332,7 +344,7 @@ class TransactionRepository(
         val feeRow = when {
             fee != null -> storeFee(feeId, transferId, fromAccountId, fee, occurredOn, existingFee?.createdAt)
             existingFee != null -> {
-                dao.deleteLocal(existingFee.id, null)
+                dao.deleteById(existingFee.id)
                 null
             }
             else -> null
@@ -345,9 +357,8 @@ class TransactionRepository(
                 existingFee != null -> firestore.deleteTransaction(batch, uid, existingFee.id)
             }
         }
-        val derivedName = Provisional.transferName(accountDao.byId(fromAccountId), accountDao.byId(toAccountId))
         val priorDerivedName = if (existingFrom != null && existingTo != null) {
-            "${existingFrom.accountName ?: "—"} → ${existingTo.accountName ?: "—"}"
+            transferName(accountDao.byId(existingFrom.accountId)?.name, accountDao.byId(existingTo.accountId)?.name)
         } else {
             null
         }
@@ -362,10 +373,9 @@ class TransactionRepository(
                 notes = notes,
             )
         }
-        syncRepository.recomputeLocalLedger()
     }
 
-    private suspend fun legsFor(
+    private fun legsFor(
         transferId: String,
         fromId: String,
         toId: String,
@@ -376,16 +386,13 @@ class TransactionRepository(
         toAmount: Long,
         occurredOn: String,
         payee: String,
+        derivedName: String,
         notes: String,
     ): List<TransactionEntity> {
-        val from = accountDao.byId(fromAccountId)
-        val to = accountDao.byId(toAccountId)
-        val category = categoryId?.let { categoryDao.byId(it) }
-        val name = payee.ifBlank { Provisional.transferName(from, to) }
-
+        val name = payee.ifBlank { derivedName }
         return listOf(
-            Provisional.transaction(fromId, fromAccountId, from, category, -amount, occurredOn, name, notes, transferId),
-            Provisional.transaction(toId, toAccountId, to, category, toAmount, occurredOn, name, notes, transferId),
+            newTransaction(fromId, fromAccountId, categoryId, -amount, occurredOn, name, notes, transferId = transferId),
+            newTransaction(toId, toAccountId, categoryId, toAmount, occurredOn, name, notes, transferId = transferId),
         )
     }
 
@@ -397,17 +404,33 @@ class TransactionRepository(
         occurredOn: String,
         existingCreatedAt: String? = null,
     ): TransactionEntity {
-        val account = accountDao.byId(fromAccountId)
-        val category = fee.categoryId?.let { categoryDao.byId(it) }
-        val row = Provisional.transaction(
-            id, fromAccountId, account, category, -fee.amount, occurredOn, TRANSFER_FEE_PAYEE, "", feeTransferId = transferId,
-        ).let { if (existingCreatedAt != null) it.copy(createdAt = existingCreatedAt) else it }
-        dao.saveLocal(listOf(row), emptyList())
+        val row = newTransaction(
+            id = id,
+            accountId = fromAccountId,
+            categoryId = fee.categoryId,
+            amount = -fee.amount,
+            occurredOn = occurredOn,
+            payee = TRANSFER_FEE_PAYEE,
+            notes = "",
+            feeTransferId = transferId,
+            createdAt = existingCreatedAt,
+        )
+        dao.upsert(listOf(row), emptyList())
         return row
     }
 
-    suspend fun transfer(transferId: String): List<Transaction> =
-        dao.transferWithTags(transferId).map { it.toDomain() }
+    suspend fun transfer(transferId: String): List<Transaction> {
+        val accountNames = accountDao.all().associate { it.id to it.name }
+        val categoryById = categoryDao.all().associateBy { it.id }
+        return dao.transferWithTags(transferId).map { item ->
+            val cat = item.transaction.categoryId?.let { categoryById[it] }
+            item.toDomain(
+                accountName = accountNames[item.transaction.accountId],
+                categoryName = cat?.name,
+                categoryColor = cat?.color,
+            )
+        }
+    }
 
     /** Direct on-device FX lookup (Frankfurter + open.er-api.com). Online only. */
     suspend fun exchangeRate(from: String, to: String, date: String): ExchangeRate =
@@ -418,14 +441,11 @@ class TransactionRepository(
         if (transferId != null) {
             val legIds = dao.byTransferId(transferId).map { it.id }
             val feeId = dao.feeOf(transferId)?.id
-            dao.deleteLocal(transaction.id, transferId)
-            transferDao.deleteById(transferId)
+            dao.deleteByTransferId(transferId)
             firestore.commitAsync { uid, batch ->
-                firestore.deleteTransfer(batch, uid, transferId)
                 legIds.forEach { firestore.deleteTransaction(batch, uid, it) }
                 feeId?.let { firestore.deleteTransaction(batch, uid, it) }
             }
-            syncRepository.recomputeLocalLedger()
             return
         }
 
@@ -439,15 +459,10 @@ class TransactionRepository(
             investmentDao.deleteTrade(trade.id)
         }
 
-        dao.deleteLocal(transaction.id, null)
+        dao.deleteById(transaction.id)
         firestore.commitAsync { uid, batch ->
             firestore.deleteTransaction(batch, uid, transaction.id)
             trade?.let { firestore.deleteTrade(batch, uid, it.id) }
         }
-        syncRepository.recomputeLocalLedger()
     }
-
-    private fun placeholderTxn() = Transaction(
-        id = "", accountId = "", amount = 0, occurredOn = "", payee = "", runningBalance = 0,
-    )
 }

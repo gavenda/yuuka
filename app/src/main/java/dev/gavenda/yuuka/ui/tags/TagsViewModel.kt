@@ -6,7 +6,6 @@ import dev.gavenda.yuuka.data.model.Tag
 import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
 import dev.gavenda.yuuka.repository.LedgerRepository
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.launch
 
 /** A list long enough to lose something in is searched rather than scrolled; the search box only shows from here. */
 const val SEARCH_FROM = 8
@@ -17,7 +16,7 @@ data class TagsUiState(
     /** What each tag's total is shown in; amounts are added up as they stand, never converted. */
     val displayCurrency: String = DEFAULT_CURRENCY,
 ) {
-    val showSearch: Boolean get() = tags.size >= SEARCH_FROM
+    val showSearch: Boolean get() = tags.size >= SEARCH_FROM || search.isNotBlank()
 
     val visible: List<Tag>
         get() {
@@ -34,11 +33,6 @@ class TagsViewModel(private val ledgerRepository: LedgerRepository) : ViewModel(
         TagsUiState(tags, search, settings?.displayCurrency ?: DEFAULT_CURRENCY)
     }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TagsUiState())
-
-    /** Totals move whenever a transaction is saved, so the screen asks again each time it is shown. */
-    fun refresh() {
-        viewModelScope.launch { runCatching { ledgerRepository.refreshTags() } }
-    }
 
     fun setSearch(text: String) {
         search.value = text

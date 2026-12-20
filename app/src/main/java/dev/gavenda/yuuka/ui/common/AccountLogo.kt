@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -48,16 +49,15 @@ fun AccountLogo(name: String, bank: String?, logoUrl: String?, invertDark: Boole
         // dark surface, so only a single logo is inverted. As wide as the web lets a logo stretch (`maxAspect`).
         Image(
             painter = painterResource(preset.logoFor(dark)),
-            contentDescription = "${preset.name} logo",
-            modifier = modifier.heightIn(max = size.dp).widthIn(max = (size * 5).dp),
+            contentDescription = null,
+            modifier = modifier.heightIn(max = size.dp).widthIn(max = (size * 5).dp).clearAndSetSemantics {},
             contentScale = ContentScale.Fit,
-            colorFilter = if (dark && preset.invertDark && preset.logoDark == null) ColorFilter.colorMatrix(INVERT_MATRIX) else null,
         )
     } else if (logoUrl != null && !failed) {
         AsyncImage(
             model = ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current).data(logoUrl).crossfade(true).build(),
-            contentDescription = "$name logo",
-            modifier = modifier.heightIn(max = size.dp),
+            contentDescription = null,
+            modifier = modifier.heightIn(max = size.dp).clearAndSetSemantics {},
             contentScale = ContentScale.Fit,
             colorFilter = if (invertDark && dark) ColorFilter.colorMatrix(INVERT_MATRIX) else null,
             onError = { failed = true },
@@ -67,7 +67,8 @@ fun AccountLogo(name: String, bank: String?, logoUrl: String?, invertDark: Boole
             modifier = modifier
                 .heightIn(max = size.dp)
                 .aspectRatio(1f)
-                .background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small),
+                .background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small)
+                .clearAndSetSemantics {},
             contentAlignment = Alignment.Center,
         ) {
             Text(

@@ -21,8 +21,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.gavenda.yuuka.R
@@ -57,12 +61,19 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
     LaunchedEffect(symbol) { viewModel.refreshPrices(symbol) }
 
     var range by rememberSaveable { mutableStateOf(PriceRange.QUARTER) }
-    var trading by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Trade?>(null) }
-    var pendingDelete by remember { mutableStateOf<Trade?>(null) }
-    val switchForm = rememberFormSwitch()
-    // A form standing beside the list closes with the trade it was editing, wherever that was deleted.
-    LaunchedEffect(state.trades) { if (editing?.let { open -> state.trades.none { it.id == open.id } } == true) trading = false }
+    var trading by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    val editing = editingId?.let { id -> state.trades.firstOrNull { it.id == id } }
+    val pendingDelete = pendingDeleteId?.let { id -> state.trades.firstOrNull { it.id == id } }
+    LaunchedEffect(state.trades, state.loaded) {
+        if (!state.loaded) return@LaunchedEffect
+        if (editingId != null && state.trades.none { it.id == editingId }) {
+            editingId = null
+            trading = false
+        }
+        if (pendingDeleteId != null && state.trades.none { it.id == pendingDeleteId }) pendingDeleteId = null
+    }
 
     val holding = remember(state, symbol) { combined(symbol, state.holdings) }
     val trades = state.trades.filter { it.symbol == symbol }
@@ -77,7 +88,7 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                 ScreenFab(
                     label = stringResource(R.string.investments_new_trade),
                     icon = R.drawable.add_48px,
-                    onClick = { switchForm { editing = null; trading = true } },
+                    onClick = { editingId = null; trading = true },
                 )
             }
         },
@@ -130,10 +141,15 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                     }
                     Text(formatPrice(holding.priceE4, holding.currency), style = MaterialTheme.typography.headlineMediumEmphasized)
                     if (holding.changeBp != null) {
+                        val movePrefix = when {
+                            dayMove > 0 -> "+"
+                            dayMove < 0 -> "−"
+                            else -> ""
+                        }
                         Text(
                             stringResource(
                                 R.string.investments_today_change,
-                                (if (dayMove < 0) "−" else "+") + formatPrice(kotlin.math.abs(dayMove), holding.currency),
+                                movePrefix + formatPrice(kotlin.math.abs(dayMove), holding.currency),
                                 "%+.2f%%".format(holding.changeBp / 100.0),
                             ),
                             style = MaterialTheme.typography.bodyMedium,
@@ -174,7 +190,7 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                 Text(
                     stringResource(R.string.investments_trades),
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 8.dp).semantics { heading() },
                 )
             }
             itemsIndexed(trades, key = { _, trade -> trade.id }) { index, trade ->
@@ -182,9 +198,9 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
                     trade,
                     positionInGroup(index, trades.lastIndex),
                     currency = state.currencyOf(trade.symbol),
-                    onClick = { switchForm { editing = trade; trading = true } },
-                    onDelete = { pendingDelete = trade },
-                    selected = trading && trade.id == editing?.id,
+                    onClick = { editingId = trade.id; trading = true },
+                    onDelete = { pendingDeleteId = trade.id },
+                    selected = trading && trade.id == editingId,
                     showSymbol = false,
                     showDate = true,
                 )
@@ -192,7 +208,7 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
         }
     }
 
-    if (trading) key(editing?.id) {
+    if (trading && (editingId == null || editing != null)) key(editing?.id) {
         val target = editing
         val account = holding?.let { state.held.firstOrNull { it.symbol == symbol }?.position?.accountId }
         TradeForm(
@@ -200,13 +216,14 @@ fun HoldingScreen(symbol: String, modifier: Modifier = Modifier, viewModel: Inve
             searchEtfs = viewModel::searchEtfs,
             addSecurity = viewModel::addSecurity,
             onSave = { if (target != null) viewModel.updateTrade(target.id, it) else viewModel.createTrade(it) },
-            onDismiss = { trading = false },
+            onDismiss = { trading = false; editingId = null },
+            onDelete = target?.let { t -> { pendingDeleteId = t.id } },
             editing = target,
             initialSymbol = symbol,
             initialAccount = account,
         )
     }
-    pendingDelete?.let { DeleteTradeDialog(it, viewModel, onDone = { pendingDelete = null }) }
+    pendingDelete?.let { DeleteTradeDialog(it, viewModel, onDone = { pendingDeleteId = null }) }
 }
 
 /** The security's positions in every account, added together. */
@@ -231,7 +248,11 @@ private fun combined(symbol: String, holdings: List<Holding>): Holding? {
 private fun PositionCard(holding: Holding) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(R.string.investments_position), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 4.dp))
+            Text(
+                stringResource(R.string.investments_position),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(bottom = 4.dp).semantics { heading() },
+            )
             FigureRow(stringResource(if (holding.fund) R.string.investments_units else R.string.investments_shares)) {
                 Text(unitsText(holding.units), style = MaterialTheme.typography.bodyLarge)
             }
@@ -273,14 +294,25 @@ internal fun FigureRow(label: String, caption: String? = null, value: @Composabl
 private fun PriceChart(symbol: String, points: List<PricePoint>, currency: String, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
     val closes = remember(points) { points.map { it.close } }
-    val up = closes.last() >= closes.first()
-    val line = if (up) scheme.primary else scheme.error
+    val delta = closes.last() - closes.first()
+    val line = when {
+        delta > 0 -> scheme.primary
+        delta < 0 -> scheme.error
+        else -> scheme.onSurfaceVariant
+    }
     val high = closes.max()
     val low = closes.min()
     val span = (high - low).coerceAtLeast(1).toFloat()
-    val description = stringResource(R.string.investments_price_chart, symbol)
+    val pct = percentChange(delta, closes.first())
+    val highLabel = stringResource(R.string.investments_chart_high, formatPrice(high, currency))
+    val lowLabel = stringResource(R.string.investments_chart_low, formatPrice(low, currency))
+    val baseDescription = stringResource(R.string.investments_price_chart, symbol)
+    val description = "$baseDescription, $pct, $highLabel, $lowLabel"
+    val prevDayLabel = stringResource(R.string.cd_previous_day)
+    val nextDayLabel = stringResource(R.string.cd_next_day)
     var selected by remember(points) { mutableStateOf<Int?>(null) }
     val activePoint = selected?.let { points.getOrNull(it) }
+    val selectedState = activePoint?.let { "${formatLongDate(it.day)}, ${formatPrice(it.close, currency)}" }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
@@ -296,18 +328,38 @@ private fun PriceChart(symbol: String, points: List<PricePoint>, currency: Strin
                 )
             } else {
                 Text(
-                    percentChange(closes.last() - closes.first(), closes.first()),
+                    pct,
                     style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                     color = line,
                 )
             }
-            Text(formatPrice(high, currency), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = scheme.onSurfaceVariant)
+            Text(highLabel, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = scheme.onSurfaceVariant)
         }
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(160.dp)
-                .semantics { contentDescription = description }
+                .semantics {
+                    contentDescription = description
+                    if (selectedState != null) stateDescription = selectedState
+                    if (points.size >= 2) {
+                        customActions = buildList {
+                            val idx = selected ?: points.lastIndex
+                            if (selected == null || idx > 0) {
+                                add(CustomAccessibilityAction(prevDayLabel) {
+                                    selected = if (selected == null) idx else (idx - 1).coerceAtLeast(0)
+                                    true
+                                })
+                            }
+                            if (selected == null || idx < points.lastIndex) {
+                                add(CustomAccessibilityAction(nextDayLabel) {
+                                    selected = if (selected == null) idx else (idx + 1).coerceAtMost(points.lastIndex)
+                                    true
+                                })
+                            }
+                        }
+                    }
+                }
                 .pointerInput(points) {
                     detectTapGestures { offset ->
                         if (size.width <= 0 || points.size < 2) return@detectTapGestures
@@ -328,8 +380,6 @@ private fun PriceChart(symbol: String, points: List<PricePoint>, currency: Strin
                                 selected = ((change.position.x / size.width) * (points.size - 1) + 0.5f).toInt().coerceIn(0, points.lastIndex)
                             }
                         },
-                        onDragEnd = { selected = null },
-                        onDragCancel = { selected = null },
                     )
                 },
         ) {
@@ -357,7 +407,7 @@ private fun PriceChart(symbol: String, points: List<PricePoint>, currency: Strin
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(formatLongDate(points.first().day), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-            Text(formatPrice(low, currency), style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = scheme.onSurfaceVariant)
+            Text(lowLabel, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"), color = scheme.onSurfaceVariant)
         }
     }
 }

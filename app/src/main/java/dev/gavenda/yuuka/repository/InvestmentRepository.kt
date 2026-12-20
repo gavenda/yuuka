@@ -1,11 +1,7 @@
 package dev.gavenda.yuuka.repository
 
 import dev.gavenda.yuuka.data.Ids
-import dev.gavenda.yuuka.data.local.Provisional
-import dev.gavenda.yuuka.data.local.dao.AccountDao
-import dev.gavenda.yuuka.data.local.dao.CategoryDao
-import dev.gavenda.yuuka.data.local.dao.InvestmentDao
-import dev.gavenda.yuuka.data.local.dao.TransactionDao
+import dev.gavenda.yuuka.data.local.YuukaDatabase
 import dev.gavenda.yuuka.data.local.entity.*
 import dev.gavenda.yuuka.data.model.EtfMatch
 import dev.gavenda.yuuka.data.model.PricePoint
@@ -20,7 +16,9 @@ import dev.gavenda.yuuka.domain.positions
 import dev.gavenda.yuuka.domain.tradeCash
 import dev.gavenda.yuuka.sync.MarketDataRunner
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import java.time.Instant
 
 /**
  * PSE stocks, UITFs, and ETFs. Prices come directly from PHISIX, uitf.com.ph,
@@ -29,25 +27,30 @@ import kotlinx.coroutines.flow.map
  */
 class InvestmentRepository(
     private val firestore: FirestoreStore,
-    private val syncRepository: SyncRepository,
     private val yahooEtfClient: YahooEtfClient,
     private val marketDataRunner: MarketDataRunner,
-    private val dao: InvestmentDao,
-    private val transactionDao: TransactionDao,
-    private val accountDao: AccountDao,
-    private val categoryDao: CategoryDao,
+    database: YuukaDatabase,
 ) {
+    private val dao = database.investmentDao()
+    private val transactionDao = database.transactionDao()
+    private val accountDao = database.accountDao()
+    private val categoryDao = database.categoryDao()
+
     val securities: Flow<List<Security>> = dao.observeSecurities().map { list -> list.map { it.toDomain() } }
-    val trades: Flow<List<Trade>> = dao.observeTrades().map { list -> list.map { it.toDomain() } }
+    val trades: Flow<List<Trade>> = combine(
+        dao.observeTrades(),
+        accountDao.observeAll(),
+        dao.observeSecurities(),
+    ) { trades, accounts, securities ->
+        val accountNames = accounts.associate { it.id to it.name }
+        val securityNames = securities.associate { it.symbol to it.name }
+        trades.map { it.toDomain(accountName = accountNames[it.accountId], name = securityNames[it.symbol]) }
+    }
 
     fun prices(symbol: String): Flow<List<PricePoint>> = dao.observePrices(symbol).map { list -> list.map { it.toDomain() } }
 
     suspend fun refresh() {
         marketDataRunner.runAll()
-    }
-
-    suspend fun refreshTrades() {
-        // Trades live locally in Room and are synced in SyncRepository.fullSync().
     }
 
     /** Direct on-device Yahoo Finance ETF search. */
@@ -82,23 +85,19 @@ class InvestmentRepository(
         val id = Ids.new(Ids.TRADE)
         val transactionId = Ids.new(Ids.TRANSACTION)
         val amount = tradeCash(kind, units, price, fees, gross)
-        val account = accountDao.byId(accountId)
         val name = dao.security(symbol)?.name
-        val now = Provisional.touchedAt()
+        val now = Instant.now().toString()
 
         val tradeEntity = TradeEntity(
             id = id,
             accountId = accountId,
-            accountName = account?.name,
             symbol = symbol,
-            name = name,
             kind = kind,
             occurredOn = occurredOn,
             units = units,
             price = price,
             gross = gross,
             fees = fees,
-            amount = amount,
             transactionId = transactionId,
             createdAt = now,
             updatedAt = now,
@@ -109,15 +108,14 @@ class InvestmentRepository(
             throw ApiError(409, "That sell exceeds the shares held at that date.")
         }
 
-        val legRow = leg(transactionId, accountId, account, kind, symbol, name, occurredOn, units, amount, systemCategory(kind), now)
-        transactionDao.saveLocal(listOf(legRow), emptyList())
+        val legRow = leg(transactionId, accountId, kind, symbol, name, occurredOn, units, amount, systemCategory(kind)?.id, now)
+        transactionDao.upsert(listOf(legRow), emptyList())
         dao.upsertTrade(tradeEntity)
 
         firestore.commitAsync { uid, batch ->
             firestore.putTransaction(batch, uid, legRow, emptyList())
             firestore.putTrade(batch, uid, tradeEntity)
         }
-        syncRepository.recomputeLocalLedger()
     }
 
     suspend fun updateTrade(
@@ -133,22 +131,18 @@ class InvestmentRepository(
     ) {
         val existing = dao.trade(id) ?: return
         val amount = tradeCash(kind, units, price, fees, gross)
-        val account = accountDao.byId(accountId)
         val name = dao.security(symbol)?.name
-        val now = Provisional.touchedAt()
+        val now = Instant.now().toString()
 
         val updatedTrade = existing.copy(
             accountId = accountId,
-            accountName = account?.name,
             symbol = symbol,
-            name = name,
             kind = kind,
             occurredOn = occurredOn,
             units = units,
             price = price,
             gross = gross,
             fees = fees,
-            amount = amount,
             updatedAt = now,
         )
 
@@ -159,27 +153,25 @@ class InvestmentRepository(
 
         val existingLeg = transactionDao.byId(existing.transactionId)
         val legRow = leg(
-            existing.transactionId,
-            accountId,
-            account,
-            kind,
-            symbol,
-            name,
-            occurredOn,
-            units,
-            amount,
-            systemCategory(kind),
-            existingLeg?.createdAt ?: existing.createdAt,
-            now,
+            id = existing.transactionId,
+            accountId = accountId,
+            kind = kind,
+            symbol = symbol,
+            name = name,
+            occurredOn = occurredOn,
+            units = units,
+            amount = amount,
+            categoryId = systemCategory(kind)?.id,
+            createdAt = existingLeg?.createdAt ?: existing.createdAt,
+            updatedAt = now,
         )
-        transactionDao.saveLocal(listOf(legRow), emptyList())
+        transactionDao.upsert(listOf(legRow), emptyList())
         dao.upsertTrade(updatedTrade)
 
         firestore.commitAsync { uid, batch ->
             firestore.putTransaction(batch, uid, legRow, emptyList())
             firestore.putTrade(batch, uid, updatedTrade)
         }
-        syncRepository.recomputeLocalLedger()
     }
 
     private suspend fun systemCategory(kind: String) = categoryDao.bySystem(SystemCategories.forTrade(kind))
@@ -187,28 +179,31 @@ class InvestmentRepository(
     private fun leg(
         id: String,
         accountId: String,
-        account: AccountEntity?,
         kind: String,
         symbol: String,
         name: String?,
         occurredOn: String,
         units: Long,
         amount: Long,
-        category: CategoryEntity?,
+        categoryId: String?,
         createdAt: String,
         updatedAt: String = createdAt,
     ): TransactionEntity {
         val (payee, notes) = legLabels(kind, symbol, name, units)
-        return Provisional.transaction(
+        return TransactionEntity(
             id = id,
             accountId = accountId,
-            account = account,
-            category = category,
+            categoryId = categoryId,
             amount = amount,
             occurredOn = occurredOn,
             payee = payee,
             notes = notes,
-        ).copy(createdAt = createdAt, updatedAt = updatedAt)
+            transferId = null,
+            feeTransferId = null,
+            source = "manual",
+            createdAt = createdAt,
+            updatedAt = updatedAt,
+        )
     }
 
     suspend fun deleteTrade(id: String) {
@@ -218,12 +213,11 @@ class InvestmentRepository(
             throw ApiError(409, "Deleting this trade would leave a later sell without enough shares.")
         }
         dao.deleteTrade(id)
-        transactionDao.deleteLocal(trade.transactionId, null)
+        transactionDao.deleteById(trade.transactionId)
 
         firestore.commitAsync { uid, batch ->
             firestore.deleteTrade(batch, uid, id)
             firestore.deleteTransaction(batch, uid, trade.transactionId)
         }
-        syncRepository.recomputeLocalLedger()
     }
 }

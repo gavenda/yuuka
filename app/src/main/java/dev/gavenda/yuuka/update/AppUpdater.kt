@@ -28,6 +28,9 @@ import kotlin.coroutines.cancellation.CancellationException
 /** A release on GitHub newer than the one running. */
 data class AppRelease(val version: String, val apkUrl: String, val size: Long)
 
+/** Outcome of an explicit user-triggered update check in Settings. */
+enum class UpdateCheckResult { UPDATE_AVAILABLE, UP_TO_DATE, FAILED }
+
 sealed interface UpdateState {
     /** Nothing to offer: not checked yet, up to date, put off until the next open, or handed to the installer. */
     data object Idle : UpdateState
@@ -42,12 +45,12 @@ sealed interface UpdateState {
  * the latest release; one newer than this build is offered in a dialog, and taking it streams the release's APK
  * into a [PackageInstaller] session, which hands over to Android's own confirmation screen. What Android answers
  * comes back through [UpdateInstallReceiver].
- *
- * GitHub is called with a client of its own: the API's client attaches the person's access token, which must
- * never leave for another host.
  */
-class AppUpdater(private val context: Context) {
-    private val client = OkHttpClient()
+class AppUpdater(
+    private val context: Context,
+    private val client: OkHttpClient,
+    private val json: Json,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val checked = AtomicBoolean(false)
     private var download: Job? = null
@@ -67,6 +70,20 @@ class AppUpdater(private val context: Context) {
         scope.launch {
             val release = runCatching { latestRelease() }.getOrNull() ?: return@launch
             if (isNewerVersion(release.version, BuildConfig.VERSION_NAME)) _state.value = UpdateState.Available(release)
+        }
+    }
+
+    /**
+     * Checks GitHub for a newer release right now, on demand from Settings -> About, even if an earlier
+     * automatic check ran offline or was dismissed.
+     */
+    suspend fun checkNow(): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val release = runCatching { latestRelease() }.getOrNull() ?: return@withContext UpdateCheckResult.FAILED
+        if (isNewerVersion(release.version, BuildConfig.VERSION_NAME)) {
+            _state.value = UpdateState.Available(release)
+            UpdateCheckResult.UPDATE_AVAILABLE
+        } else {
+            UpdateCheckResult.UP_TO_DATE
         }
     }
 
@@ -172,6 +189,5 @@ class AppUpdater(private val context: Context) {
 
     private companion object {
         const val LATEST_RELEASE_URL = "https://api.github.com/repos/gavenda/yuuka/releases/latest"
-        val json = Json { ignoreUnknownKeys = true }
     }
 }

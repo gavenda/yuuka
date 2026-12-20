@@ -11,19 +11,19 @@ import dev.gavenda.yuuka.ui.settings.SettingsViewModel
 import dev.gavenda.yuuka.ui.subscriptions.SubscriptionsViewModel
 import dev.gavenda.yuuka.ui.tags.TagsViewModel
 import dev.gavenda.yuuka.ui.transactions.TransactionsViewModel
-import org.koin.core.module.dsl.viewModel
+import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 val viewModelModule = module {
-    viewModel { DashboardViewModel(get(), get(), get(), get(), get()) }
-    viewModel { TransactionsViewModel(get(), get(), get(), get()) }
-    viewModel { BudgetViewModel(get(), get(), get()) }
-    viewModel { AccountsViewModel(get(), get()) }
-    viewModel { AccountTypesViewModel(get()) }
-    viewModel { CategoriesViewModel(get()) }
-    viewModel { TagsViewModel(get()) }
-    viewModel { SettingsViewModel(get(), get()) }
-    viewModel { SaveTheChangeViewModel(get()) }
-    viewModel { SubscriptionsViewModel(get(), get(), get()) }
-    viewModel { InvestmentsViewModel(get(), get()) }
+    viewModelOf(::DashboardViewModel)
+    viewModelOf(::TransactionsViewModel)
+    viewModelOf(::BudgetViewModel)
+    viewModelOf(::AccountsViewModel)
+    viewModelOf(::AccountTypesViewModel)
+    viewModelOf(::CategoriesViewModel)
+    viewModelOf(::TagsViewModel)
+    viewModelOf(::SettingsViewModel)
+    viewModelOf(::SaveTheChangeViewModel)
+    viewModelOf(::SubscriptionsViewModel)
+    viewModelOf(::InvestmentsViewModel)
 }

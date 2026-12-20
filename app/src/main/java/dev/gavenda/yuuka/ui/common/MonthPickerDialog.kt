@@ -23,9 +23,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.gavenda.yuuka.R
@@ -133,7 +133,7 @@ private fun MonthCell(
             .heightIn(min = 48.dp)
             .semantics {
                 role = Role.RadioButton
-                if (isCurrent) stateDescription = currentMonthDescription
+                if (isCurrent) contentDescription = "$label, $currentMonthDescription"
             },
     ) {
         Box(contentAlignment = Alignment.Center) {
