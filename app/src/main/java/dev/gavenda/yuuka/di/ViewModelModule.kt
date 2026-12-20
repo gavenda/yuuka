@@ -6,6 +6,7 @@ import dev.gavenda.yuuka.ui.budget.BudgetViewModel
 import dev.gavenda.yuuka.ui.categories.CategoriesViewModel
 import dev.gavenda.yuuka.ui.dashboard.DashboardViewModel
 import dev.gavenda.yuuka.ui.investments.InvestmentsViewModel
+import dev.gavenda.yuuka.ui.rewards.RewardsViewModel
 import dev.gavenda.yuuka.ui.savethechange.SaveTheChangeViewModel
 import dev.gavenda.yuuka.ui.settings.SettingsViewModel
 import dev.gavenda.yuuka.ui.subscriptions.SubscriptionsViewModel
@@ -25,5 +26,6 @@ val viewModelModule = module {
     viewModelOf(::SettingsViewModel)
     viewModelOf(::SaveTheChangeViewModel)
     viewModelOf(::SubscriptionsViewModel)
+    viewModelOf(::RewardsViewModel)
     viewModelOf(::InvestmentsViewModel)
 }

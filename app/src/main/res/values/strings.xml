@@ -484,6 +484,7 @@
     <string name="transfer_added">Transfer added</string>
     <string name="transfer_updated">Transfer updated</string>
     <string name="round_up_saved_suffix">%1$s — +%2$s saved to %3$s</string>
+    <string name="cashback_earned_suffix">%1$s — +%2$s cashback</string>
     <string name="transaction_deleted">Transaction deleted</string>
     <string name="transfer_deleted">Transfer deleted</string>
     <string name="transfer_unavailable">Couldn\'t open this transfer. Try again once you\'re online.</string>
@@ -503,8 +504,10 @@
     <string name="delete_subscription_confirm_title">Delete this subscription?</string>
     <string name="delete_subscription_body">%1$s will stop posting. Transactions it already posted will stay. This cannot be undone.</string>
 
-    <!-- Transactions posted by a subscription -->
+    <!-- Transactions posted by automations -->
     <string name="automated_badge">Subscription</string>
+    <string name="interest_badge">Interest</string>
+    <string name="cashback_badge">Cashback</string>
     <string name="automated_time_value">00:00 UTC</string>
     <string name="automated_transaction_hint">Posted at 00:00 UTC; time can\'t be changed.</string>
 
@@ -628,4 +631,68 @@
     <string name="error_price_number">Price must be a number above zero.</string>
     <string name="error_fees_number">Fees must be a number, zero or more.</string>
     <string name="error_fees_too_high">The fees cannot be as much as the amount.</string>
+
+    <!-- Interest & Cashback -->
+    <string name="destination_rewards">Interest &amp; Cashback</string>
+    <string name="rewards_new_rule">New rule</string>
+    <string name="rewards_edit_interest">Edit interest rule</string>
+    <string name="rewards_edit_cashback">Edit cashback rule</string>
+    <string name="rewards_kind_interest">Interest</string>
+    <string name="rewards_kind_cashback">Cashback</string>
+    <string name="rewards_section_interest">Interest</string>
+    <string name="rewards_section_interest_description">Posts daily or monthly interest from each account\'s balance at 00:00 UTC.</string>
+    <string name="rewards_section_cashback">Cashback</string>
+    <string name="rewards_section_cashback_description">Credits a percentage back to the account whenever you record an expense.</string>
+    <string name="rewards_empty_title">No interest or cashback rules yet</string>
+    <string name="rewards_empty_description">Set an account\'s interest rate or cashback percentage and I\'ll record every earning automatically.</string>
+    <string name="rewards_empty_no_accounts">Add an account first, then set up interest or cashback rules so I can track what it earns.</string>
+    <string name="rewards_no_interest_yet">No interest rules yet.</string>
+    <string name="rewards_no_cashback_yet">No cashback rules yet.</string>
+    <string name="rewards_form_line">Even small earnings add up. Give me the rate and I\'ll count every centavo.</string>
+    <string name="rewards_frequency_daily">Daily</string>
+    <string name="rewards_frequency_monthly">Monthly</string>
+    <string name="rewards_interest_rate_label">Annual rate (p.a.)</string>
+    <string name="rewards_interest_rate_placeholder">4.0</string>
+    <string name="rewards_tax_label">Withholding tax (optional)</string>
+    <string name="rewards_tax_placeholder">0</string>
+    <string name="rewards_tax_hint">Optional — e.g. 20 for Philippine deposit withholding tax</string>
+    <string name="rewards_balance_cap_label">Balance cap (optional)</string>
+    <string name="rewards_balance_cap_placeholder">No cap</string>
+    <string name="rewards_balance_cap_hint">Optional — only balances up to this amount earn interest</string>
+    <string name="rewards_cashback_rate_label">Cashback rate</string>
+    <string name="rewards_cashback_rate_placeholder">1.0</string>
+    <string name="rewards_monthly_cap_label">Monthly cap (optional)</string>
+    <string name="rewards_monthly_cap_placeholder">No cap</string>
+    <string name="rewards_monthly_cap_hint">Optional — maximum cashback earned per calendar month</string>
+    <string name="rewards_interest_daily_start_hint">Posts every day at 00:00 UTC starting on this date.</string>
+    <string name="rewards_interest_monthly_start_hint">Posts at 00:00 UTC on this day each month; a month too short for it posts on its last day.</string>
+    <string name="rewards_interest_rate_pa">%1$s p.a.</string>
+    <string name="rewards_interest_tax_part">%1$s tax</string>
+    <string name="rewards_interest_cap_part">Cap %1$s</string>
+    <string name="rewards_interest_est_daily">est./day</string>
+    <string name="rewards_interest_est_monthly">est./mo</string>
+    <string name="rewards_interest_preview_daily">Estimated payout: %1$s/day on current balance</string>
+    <string name="rewards_interest_preview_monthly">Estimated payout: %1$s/month on current balance</string>
+    <string name="rewards_cashback_per_expense">%1$s per expense</string>
+    <string name="rewards_cashback_cap_part">Cap %1$s/mo</string>
+    <string name="rewards_cashback_earned_month">%1$s this month</string>
+    <string name="rewards_interest_added">Interest rule added</string>
+    <string name="rewards_interest_updated">Interest rule updated</string>
+    <string name="rewards_interest_deleted">Interest rule deleted</string>
+    <string name="rewards_interest_paused">Interest rule is napping</string>
+    <string name="rewards_interest_resumed">Interest rule is awake</string>
+    <string name="rewards_cashback_added">Cashback rule added</string>
+    <string name="rewards_cashback_updated">Cashback rule updated</string>
+    <string name="rewards_cashback_deleted">Cashback rule deleted</string>
+    <string name="rewards_cashback_paused">Cashback rule is napping</string>
+    <string name="rewards_cashback_resumed">Cashback rule is awake</string>
+    <string name="rewards_delete_interest_title">Delete this interest rule?</string>
+    <string name="rewards_delete_interest_body">%1$s will stop posting interest. Transactions it already posted will stay. This cannot be undone.</string>
+    <string name="rewards_delete_cashback_title">Delete this cashback rule?</string>
+    <string name="rewards_delete_cashback_body">%1$s will stop earning automatic cashback. Transactions it already posted will stay. This cannot be undone.</string>
+    <string name="rewards_no_available_accounts">Every active account already has a rule of this kind.</string>
+    <string name="error_reward_rate_required">Enter a percentage rate.</string>
+    <string name="error_rate_range">Enter a rate above 0% and up to 100%, with at most two decimal places.</string>
+    <string name="error_tax_range">Enter a tax rate between 0% and 100%, with at most two decimal places.</string>
+    <string name="error_cap_number">Enter a valid amount above zero, or leave blank for no cap.</string>
 </resources>

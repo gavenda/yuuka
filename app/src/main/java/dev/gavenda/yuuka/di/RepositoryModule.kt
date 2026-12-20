@@ -10,12 +10,14 @@ import org.koin.dsl.module
 val repositoryModule = module {
     singleOf(::SyncRepository)
     singleOf(::SubscriptionRunner)
+    singleOf(::InterestRunner)
     singleOf(::MarketDataRunner)
     singleOf(::LedgerRepository)
     singleOf(::PayeeRepository)
     singleOf(::TransactionRepository)
     singleOf(::BudgetRepository)
     singleOf(::SubscriptionRepository)
+    singleOf(::RewardRepository)
     singleOf(::InvestmentRepository)
     singleOf(::AppUpdater)
 

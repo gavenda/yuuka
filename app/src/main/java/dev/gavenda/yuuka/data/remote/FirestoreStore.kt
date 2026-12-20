@@ -43,6 +43,8 @@ data class CloudSnapshot(
     val budgets: List<BudgetEntity>,
     val incomePlans: List<IncomePlanEntity>,
     val subscriptions: List<SubscriptionEntity>,
+    val interestRules: List<InterestRuleEntity>,
+    val cashbackRules: List<CashbackRuleEntity>,
     val payees: List<PayeeEntity>,
     val trades: List<TradeEntity>,
     val securities: List<SecurityEntity>,
@@ -145,6 +147,8 @@ class FirestoreStore(private val authManager: AuthManager) {
                 budgets = emptyList(),
                 incomePlans = emptyList(),
                 subscriptions = emptyList(),
+                interestRules = emptyList(),
+                cashbackRules = emptyList(),
                 payees = emptyList(),
                 trades = emptyList(),
                 securities = emptyList(),
@@ -164,6 +168,8 @@ class FirestoreStore(private val authManager: AuthManager) {
             val budgetsDef = async { root.collection("budgets").get().await() }
             val plansDef = async { root.collection("incomePlans").get().await() }
             val subsDef = async { root.collection("subscriptions").get().await() }
+            val interestDef = async { root.collection("interestRules").get().await() }
+            val cashbackDef = async { root.collection("cashbackRules").get().await() }
             val payeesDef = async { root.collection("payees").get().await() }
             val tradesDef = async { root.collection("trades").get().await() }
             val stocksDef = async { root.collection("market").document("stocks").get().await() }
@@ -185,6 +191,8 @@ class FirestoreStore(private val authManager: AuthManager) {
             val budgets = budgetsDef.await().documents.filter { it.getString("month") == null }.map(::parseBudget)
             val incomePlans = plansDef.await().documents.filter { it.getString("month") == null }.map(::parseIncomePlan)
             val subscriptions = subsDef.await().documents.map(::parseSubscription)
+            val interestRules = interestDef.await().documents.map(::parseInterestRule)
+            val cashbackRules = cashbackDef.await().documents.map(::parseCashbackRule)
             val payees = payeesDef.await().documents.map(::parsePayee)
             val trades = tradesDef.await().documents.map(::parseTrade)
 
@@ -217,6 +225,8 @@ class FirestoreStore(private val authManager: AuthManager) {
                 budgets = budgets,
                 incomePlans = incomePlans,
                 subscriptions = subscriptions,
+                interestRules = interestRules,
+                cashbackRules = cashbackRules,
                 payees = payees,
                 trades = trades,
                 securities = securities,
@@ -302,6 +312,22 @@ class FirestoreStore(private val authManager: AuthManager) {
 
     fun deleteSubscription(batch: WriteBatch, uid: String, id: String) {
         batch.delete(userDoc(uid).collection("subscriptions").document(id))
+    }
+
+    fun putInterestRule(batch: WriteBatch, uid: String, entity: InterestRuleEntity) {
+        batch.set(userDoc(uid).collection("interestRules").document(entity.id), interestRuleMap(entity))
+    }
+
+    fun deleteInterestRule(batch: WriteBatch, uid: String, id: String) {
+        batch.delete(userDoc(uid).collection("interestRules").document(id))
+    }
+
+    fun putCashbackRule(batch: WriteBatch, uid: String, entity: CashbackRuleEntity) {
+        batch.set(userDoc(uid).collection("cashbackRules").document(entity.id), cashbackRuleMap(entity))
+    }
+
+    fun deleteCashbackRule(batch: WriteBatch, uid: String, id: String) {
+        batch.delete(userDoc(uid).collection("cashbackRules").document(id))
     }
 
     fun putPayee(batch: WriteBatch, uid: String, entity: PayeeEntity) {
@@ -430,7 +456,7 @@ class FirestoreStore(private val authManager: AuthManager) {
         "accountId" to t.accountId,
         "categoryId" to t.categoryId,
         "amount" to t.amount,
-        "occurredOn" to if (t.source == "subscription") t.occurredOn.take(10) else t.occurredOn,
+        "occurredOn" to if (t.source == "subscription" || t.source == "interest") t.occurredOn.take(10) else t.occurredOn,
         "payee" to t.payee,
         "notes" to t.notes,
         "transferId" to t.transferId,
@@ -470,6 +496,32 @@ class FirestoreStore(private val authManager: AuthManager) {
         "enabled" to s.enabled,
         "createdAt" to s.createdAt,
         "updatedAt" to s.updatedAt,
+    )
+
+    private fun interestRuleMap(r: InterestRuleEntity): Map<String, Any?> = mapOf(
+        "accountId" to r.accountId,
+        "categoryId" to r.categoryId,
+        "annualRateBp" to r.annualRateBp,
+        "frequency" to r.frequency,
+        "withholdingTaxBp" to r.withholdingTaxBp,
+        "balanceCap" to r.balanceCap,
+        "startOn" to r.startOn,
+        "dayOfMonth" to r.dayOfMonth,
+        "nextRunOn" to r.nextRunOn,
+        "lastRunOn" to r.lastRunOn,
+        "enabled" to r.enabled,
+        "createdAt" to r.createdAt,
+        "updatedAt" to r.updatedAt,
+    )
+
+    private fun cashbackRuleMap(r: CashbackRuleEntity): Map<String, Any?> = mapOf(
+        "accountId" to r.accountId,
+        "categoryId" to r.categoryId,
+        "rateBp" to r.rateBp,
+        "monthlyCap" to r.monthlyCap,
+        "enabled" to r.enabled,
+        "createdAt" to r.createdAt,
+        "updatedAt" to r.updatedAt,
     )
 
     private fun payeeMap(p: PayeeEntity): Map<String, Any?> = mapOf(
@@ -620,6 +672,34 @@ class FirestoreStore(private val authManager: AuthManager) {
         dayOfMonth = (doc.getLong("dayOfMonth") ?: 1L).toInt(),
         nextRunOn = doc.getString("nextRunOn") ?: "",
         lastRunOn = doc.getString("lastRunOn"),
+        enabled = doc.getBoolean("enabled") ?: true,
+        createdAt = doc.getString("createdAt") ?: "",
+        updatedAt = doc.getString("updatedAt") ?: "",
+    )
+
+    private fun parseInterestRule(doc: DocumentSnapshot): InterestRuleEntity = InterestRuleEntity(
+        id = doc.id,
+        accountId = doc.getString("accountId") ?: "",
+        categoryId = doc.getString("categoryId"),
+        annualRateBp = (doc.getLong("annualRateBp") ?: 0L).toInt(),
+        frequency = doc.getString("frequency") ?: "monthly",
+        withholdingTaxBp = (doc.getLong("withholdingTaxBp") ?: 0L).toInt(),
+        balanceCap = doc.getLong("balanceCap"),
+        startOn = doc.getString("startOn") ?: "",
+        dayOfMonth = (doc.getLong("dayOfMonth") ?: 1L).toInt(),
+        nextRunOn = doc.getString("nextRunOn") ?: "",
+        lastRunOn = doc.getString("lastRunOn"),
+        enabled = doc.getBoolean("enabled") ?: true,
+        createdAt = doc.getString("createdAt") ?: "",
+        updatedAt = doc.getString("updatedAt") ?: "",
+    )
+
+    private fun parseCashbackRule(doc: DocumentSnapshot): CashbackRuleEntity = CashbackRuleEntity(
+        id = doc.id,
+        accountId = doc.getString("accountId") ?: "",
+        categoryId = doc.getString("categoryId"),
+        rateBp = (doc.getLong("rateBp") ?: 0L).toInt(),
+        monthlyCap = doc.getLong("monthlyCap"),
         enabled = doc.getBoolean("enabled") ?: true,
         createdAt = doc.getString("createdAt") ?: "",
         updatedAt = doc.getString("updatedAt") ?: "",

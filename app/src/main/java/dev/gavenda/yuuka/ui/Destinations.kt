@@ -25,6 +25,7 @@ sealed interface Route : NavKey {
     @Serializable data object Settings : Route
     @Serializable data object AccountTypes : Route
     @Serializable data object SaveTheChange : Route
+    @Serializable data object Rewards : Route
 }
 
 /** Top-level destinations shown in the bottom bar or navigation drawer. */
@@ -43,6 +44,7 @@ enum class Destination(
     INVESTMENTS(Route.Investments, R.string.destination_investments, R.drawable.trending_up_48px, R.drawable.trending_up_48px),
     SUBSCRIPTIONS(Route.Subscriptions, R.string.destination_subscriptions, R.drawable.event_repeat_48px, R.drawable.event_repeat_fill_48px),
     SAVE_THE_CHANGE(Route.SaveTheChange, R.string.destination_save_the_change, R.drawable.savings_48px, R.drawable.savings_fill_48px),
+    REWARDS(Route.Rewards, R.string.destination_rewards, R.drawable.paid_48px, R.drawable.paid_fill_48px),
     SETTINGS(Route.Settings, R.string.destination_settings, R.drawable.settings_48px, R.drawable.settings_fill_48px);
 
     /** Marked while this destination, or a detail screen opened from it, is on show. */
@@ -64,6 +66,6 @@ class NavGroup(@StringRes val labelRes: Int, val items: List<Destination>)
 
 val DRAWER_GROUPS: List<NavGroup> = listOf(
     NavGroup(R.string.nav_group_insights, listOf(Destination.DASHBOARD, Destination.BUDGET)),
-    NavGroup(R.string.nav_group_automations, listOf(Destination.SUBSCRIPTIONS, Destination.SAVE_THE_CHANGE)),
+    NavGroup(R.string.nav_group_automations, listOf(Destination.SUBSCRIPTIONS, Destination.SAVE_THE_CHANGE, Destination.REWARDS)),
     NavGroup(R.string.nav_group_organize, listOf(Destination.CATEGORIES, Destination.TAGS)),
 )

@@ -7,8 +7,12 @@ import dev.gavenda.yuuka.auth.AuthManager
 import dev.gavenda.yuuka.data.Ids
 import dev.gavenda.yuuka.data.local.YuukaDatabase
 import dev.gavenda.yuuka.data.local.entity.*
+import dev.gavenda.yuuka.data.model.InterestFrequency
 import dev.gavenda.yuuka.data.model.SecurityKinds
 import dev.gavenda.yuuka.data.remote.*
+import dev.gavenda.yuuka.domain.INTEREST_PAYEE
+import dev.gavenda.yuuka.domain.calculateInterestPayout
+import dev.gavenda.yuuka.domain.nextInterestOccurrence
 import dev.gavenda.yuuka.domain.nextOccurrence
 import dev.gavenda.yuuka.repository.SyncRepository
 import kotlinx.coroutines.sync.Mutex
@@ -21,6 +25,7 @@ import kotlin.math.roundToLong
 
 private const val TAG = "BackgroundJobs"
 private const val MAX_CATCH_UP = 12
+private const val MAX_DAILY_INTEREST_CATCH_UP = 90
 private const val BACKFILL_PER_RUN = 20
 private const val BACKFILL_DAYS = 366L
 private const val LOGOS_PER_RUN = 5
@@ -100,6 +105,108 @@ class SubscriptionRunner(
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Subscription ${sub.id} failed", e)
+            }
+        }
+        return posted
+    }
+}
+
+/**
+ * Posts every enabled interest rule whose `nextRunOn <= today (UTC)` as an ordinary
+ * automated income transaction (`source = "interest"`, date-only `occurredOn`), using
+ * deterministic [Ids.stable] so repeated runs across retries or devices never duplicate rows.
+ */
+class InterestRunner(
+    private val firestore: FirestoreStore,
+    database: YuukaDatabase,
+) {
+    private val interestRuleDao = database.interestRuleDao()
+    private val transactionDao = database.transactionDao()
+    private val accountDao = database.accountDao()
+
+    suspend fun runDue(now: Instant = Instant.now()): Int {
+        val through = now.atZone(ZoneOffset.UTC).toLocalDate().toString()
+        val nowIso = now.toString()
+        val due = interestRuleDao.all()
+            .filter { it.enabled && it.nextRunOn <= through }
+            .sortedWith(compareBy<InterestRuleEntity> { it.nextRunOn }.thenBy { it.id })
+        if (due.isEmpty()) return 0
+
+        var posted = 0
+        for (rule in due) {
+            try {
+                val account = accountDao.byId(rule.accountId) ?: continue
+                if (account.archived) continue
+
+                val frequency = runCatching { enumValueOf<InterestFrequency>(rule.frequency) }
+                    .getOrDefault(InterestFrequency.monthly)
+                val maxCatchUp = if (frequency == InterestFrequency.daily) MAX_DAILY_INTEREST_CATCH_UP else MAX_CATCH_UP
+
+                val occurrences = mutableListOf<Pair<String, String>>()
+                var date = rule.nextRunOn
+                while (date <= through && occurrences.size < maxCatchUp) {
+                    val next = nextInterestOccurrence(frequency, rule.dayOfMonth, date)
+                    occurrences += date to next
+                    date = next
+                }
+                if (occurrences.isEmpty()) continue
+
+                val existingTxns = transactionDao.byAccountId(rule.accountId)
+                val newTxns = mutableListOf<TransactionEntity>()
+
+                for ((occDate, _) in occurrences) {
+                    val txnId = Ids.stable(Ids.TRANSACTION, rule.id, occDate)
+                    if (transactionDao.byId(txnId) != null) continue
+
+                    val existingSum = existingTxns
+                        .filter { it.occurredOn.take(10) <= occDate }
+                        .sumOf { it.amount }
+                    val newlyPostedSum = newTxns
+                        .filter { it.occurredOn <= occDate }
+                        .sumOf { it.amount }
+                    val balanceAsOf = account.startingBalance + existingSum + newlyPostedSum
+
+                    val payout = calculateInterestPayout(
+                        balance = balanceAsOf,
+                        annualRateBp = rule.annualRateBp,
+                        frequency = frequency,
+                        withholdingTaxBp = rule.withholdingTaxBp,
+                        balanceCap = rule.balanceCap,
+                    )
+                    if (payout <= 0L) continue
+
+                    newTxns += TransactionEntity(
+                        id = txnId,
+                        accountId = rule.accountId,
+                        categoryId = rule.categoryId,
+                        amount = payout,
+                        occurredOn = occDate,
+                        payee = INTEREST_PAYEE,
+                        notes = "",
+                        transferId = null,
+                        feeTransferId = null,
+                        source = "interest",
+                        createdAt = nowIso,
+                        updatedAt = nowIso,
+                    )
+                }
+
+                val lastPosted = occurrences.last().first
+                val nextRun = occurrences.last().second
+                val updatedRule = rule.copy(nextRunOn = nextRun, lastRunOn = lastPosted, updatedAt = nowIso)
+
+                if (newTxns.isNotEmpty()) {
+                    transactionDao.insertRows(newTxns)
+                    posted += newTxns.size
+                }
+                interestRuleDao.upsert(updatedRule)
+
+                firestore.commitAsync { uid, batch ->
+                    newTxns.forEach { firestore.putTransaction(batch, uid, it, emptyList()) }
+                    firestore.putInterestRule(batch, uid, updatedRule)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Interest rule ${rule.id} failed", e)
             }
         }
         return posted
@@ -411,6 +518,7 @@ class BackgroundSyncWorker(
     private val authManager: AuthManager,
     private val syncRepository: SyncRepository,
     private val subscriptionRunner: SubscriptionRunner,
+    private val interestRunner: InterestRunner,
     private val marketDataRunner: MarketDataRunner,
 ) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -418,6 +526,7 @@ class BackgroundSyncWorker(
         return try {
             syncRepository.fullSync()
             subscriptionRunner.runDue()
+            interestRunner.runDue()
             marketDataRunner.runAll()
             Result.success()
         } catch (e: Exception) {

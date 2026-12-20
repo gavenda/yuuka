@@ -35,6 +35,8 @@ class LedgerRepository(
     private val budgetDao = database.budgetDao()
     private val payeeDao = database.payeeDao()
     private val subscriptionDao = database.subscriptionDao()
+    private val interestRuleDao = database.interestRuleDao()
+    private val cashbackRuleDao = database.cashbackRuleDao()
     private val investmentDao = database.investmentDao()
 
     val accounts: Flow<List<Account>> = combine(
@@ -249,11 +251,15 @@ class LedgerRepository(
             transactionDao.deleteByTransferId(tid)
         }
         val deletedSubs = subscriptionDao.all().filter { it.accountId == id }
+        val deletedInterestRules = interestRuleDao.all().filter { it.accountId == id }
+        val deletedCashbackRules = cashbackRuleDao.all().filter { it.accountId == id }
         val deletedTrades = investmentDao.trades().filter { it.accountId == id }
 
         accountDao.deleteById(id)
         transactionDao.deleteByAccountId(id)
         subscriptionDao.deleteByAccountId(id)
+        interestRuleDao.deleteByAccountId(id)
+        cashbackRuleDao.deleteByAccountId(id)
         investmentDao.deleteTradesByAccountId(id)
 
         val now = Instant.now().toString()
@@ -276,6 +282,8 @@ class LedgerRepository(
             firestore.deleteAccount(batch, uid, id)
             deletedTxnIds.forEach { firestore.deleteTransaction(batch, uid, it) }
             deletedSubs.forEach { firestore.deleteSubscription(batch, uid, it.id) }
+            deletedInterestRules.forEach { firestore.deleteInterestRule(batch, uid, it.id) }
+            deletedCashbackRules.forEach { firestore.deleteCashbackRule(batch, uid, it.id) }
             deletedTrades.forEach { firestore.deleteTrade(batch, uid, it.id) }
             updatedSettings?.let { firestore.putSettings(batch, uid, it) }
             updatedRoundUp?.let { firestore.putRoundUpRule(batch, uid, it) }
@@ -351,6 +359,8 @@ class LedgerRepository(
         val affectedTxns = transactionDao.all().filter { it.categoryId in removedIds }
         val affectedTxnTags = affectedTxns.associate { it.id to transactionDao.tagIdsOf(it.id) }
         val affectedSubs = subscriptionDao.all().filter { it.categoryId in removedIds }
+        val affectedInterestRules = interestRuleDao.all().filter { it.categoryId in removedIds }
+        val affectedCashbackRules = cashbackRuleDao.all().filter { it.categoryId in removedIds }
         val deletedBudgets = budgetDao.all().filter { it.categoryId in removedIds }
         val updatedRoundUp = roundUpRuleDao.current()?.takeIf { it.categoryId in removedIds }?.copy(categoryId = null, updatedAt = now)
         val updatedPayees = payeeDao.all()
@@ -360,6 +370,8 @@ class LedgerRepository(
         removedIds.forEach { cid ->
             categoryDao.deleteAndUncategorise(cid)
             subscriptionDao.uncategorise(cid)
+            interestRuleDao.uncategorise(cid)
+            cashbackRuleDao.uncategorise(cid)
             budgetDao.deleteByCategoryId(cid)
         }
         updatedRoundUp?.let { roundUpRuleDao.upsert(it) }
@@ -375,6 +387,14 @@ class LedgerRepository(
             affectedSubs.forEach { sub ->
                 val cleared = sub.copy(categoryId = null, updatedAt = now)
                 firestore.putSubscription(batch, uid, cleared)
+            }
+            affectedInterestRules.forEach { rule ->
+                val cleared = rule.copy(categoryId = null, updatedAt = now)
+                firestore.putInterestRule(batch, uid, cleared)
+            }
+            affectedCashbackRules.forEach { rule ->
+                val cleared = rule.copy(categoryId = null, updatedAt = now)
+                firestore.putCashbackRule(batch, uid, cleared)
             }
             updatedRoundUp?.let { firestore.putRoundUpRule(batch, uid, it) }
             updatedPayees.forEach { firestore.putPayee(batch, uid, it) }

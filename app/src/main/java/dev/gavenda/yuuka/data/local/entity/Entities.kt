@@ -103,7 +103,7 @@ data class TransactionEntity(
     val transferId: String?,
     /** The transfer this row is the fee of, an ordinary expense that goes when the transfer does. */
     val feeTransferId: String? = null,
-    /** Where the row came from: `'manual'`, `'subscription'`, or `'round_up'`. */
+    /** Where the row came from: `'manual'`, `'subscription'`, `'round_up'`, `'interest'`, or `'cashback'`. */
     val source: String = "manual",
     val createdAt: String,
     val updatedAt: String,
@@ -157,6 +157,37 @@ data class SubscriptionEntity(
     val dayOfMonth: Int,
     val nextRunOn: String,
     val lastRunOn: String?,
+    val enabled: Boolean,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Entity(tableName = "interest_rules")
+data class InterestRuleEntity(
+    @PrimaryKey val id: String,
+    val accountId: String,
+    val categoryId: String?,
+    val annualRateBp: Int,
+    /** `'daily'` or `'monthly'`. */
+    val frequency: String,
+    val withholdingTaxBp: Int = 0,
+    val balanceCap: Long? = null,
+    val startOn: String,
+    val dayOfMonth: Int,
+    val nextRunOn: String,
+    val lastRunOn: String?,
+    val enabled: Boolean,
+    val createdAt: String,
+    val updatedAt: String,
+)
+
+@Entity(tableName = "cashback_rules")
+data class CashbackRuleEntity(
+    @PrimaryKey val id: String,
+    val accountId: String,
+    val categoryId: String?,
+    val rateBp: Int,
+    val monthlyCap: Long? = null,
     val enabled: Boolean,
     val createdAt: String,
     val updatedAt: String,

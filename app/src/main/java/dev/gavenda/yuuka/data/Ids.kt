@@ -18,6 +18,8 @@ object Ids {
     const val TRANSACTION = "txn"
     const val TRANSFER = "tfr"
     const val SUBSCRIPTION = "sub"
+    const val INTEREST_RULE = "int"
+    const val CASHBACK_RULE = "cbk"
     const val BUDGET = "bdg"
     const val INCOME_PLAN = "inc"
     const val PAYEE = "pye"

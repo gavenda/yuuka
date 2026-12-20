@@ -37,7 +37,13 @@ enum class SaveResultKind { TRANSACTION_ADDED, TRANSACTION_UPDATED, TRANSFER_ADD
 
 data class RoundUpNotice(val amount: Long, val currency: String, val accountName: String)
 
-data class TransactionSaveResult(val kind: SaveResultKind, val roundUp: RoundUpNotice? = null)
+data class CashbackNotice(val amount: Long, val currency: String)
+
+data class TransactionSaveResult(
+    val kind: SaveResultKind,
+    val roundUp: RoundUpNotice? = null,
+    val cashback: CashbackNotice? = null,
+)
 
 sealed interface TransactionSubmission {
     data class Plain(
@@ -146,7 +152,7 @@ class TransactionsViewModel(
 
     /** Saves the form, a new row when [editing] is null, and returns the structured outcome for localized confirmation. */
     suspend fun save(editing: Transaction?, submission: TransactionSubmission): TransactionSaveResult {
-        var roundUp: Transaction? = null
+        var createdAutomations: CreateTransactionResult? = null
 
         when (submission) {
             is TransactionSubmission.Plain -> if (editing != null) {
@@ -161,7 +167,7 @@ class TransactionsViewModel(
                     submission.tagIds,
                 )
             } else {
-                roundUp = transactionRepository.createTransaction(
+                createdAutomations = transactionRepository.createTransaction(
                     submission.accountId,
                     submission.categoryId,
                     submission.amount,
@@ -212,11 +218,15 @@ class TransactionsViewModel(
             is TransactionSubmission.Transfer -> if (isEditing) SaveResultKind.TRANSFER_UPDATED else SaveResultKind.TRANSFER_ADDED
             is TransactionSubmission.Plain -> if (isEditing) SaveResultKind.TRANSACTION_UPDATED else SaveResultKind.TRANSACTION_ADDED
         }
-        val notice = roundUp?.let {
+        val roundUpNotice = createdAutomations?.roundUp?.let {
             val currency = _uiState.value.accounts.firstOrNull { acc -> acc.id == it.accountId }?.currency ?: _uiState.value.currency
             RoundUpNotice(it.amount, currency, it.accountName.orEmpty())
         }
-        return TransactionSaveResult(kind, notice)
+        val cashbackNotice = createdAutomations?.cashback?.let {
+            val currency = _uiState.value.accounts.firstOrNull { acc -> acc.id == it.accountId }?.currency ?: _uiState.value.currency
+            CashbackNotice(it.amount, currency)
+        }
+        return TransactionSaveResult(kind, roundUpNotice, cashbackNotice)
     }
 
     /** A transfer whole — outflow, inflow, then its fee — or null when it cannot be had. */

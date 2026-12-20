@@ -84,12 +84,12 @@ rules_version = '2';
 //      - notes: string (0..1000)
 //      - transferId: string (1..100) | null
 //      - feeTransferId: string (1..100) | null
-//      - source: string ('manual' | 'subscription' | 'round_up')
+//      - source: string ('manual' | 'subscription' | 'round_up' | 'interest' | 'cashback')
 //      - tagIds: list of string IDs (<= 10 items, each string 1..100)
 //      - createdAt: string (1..64, immutable on update)
 //      - updatedAt: string (1..64)
 //    Invariants:
-//      - source == 'subscription' => occurredOn is YYYY-MM-DD (date only)
+//      - source in ['subscription', 'interest'] => occurredOn is YYYY-MM-DD (date only)
 //      - source == 'round_up' => transferId != null
 //
 // 8. Collection: /users/{userId}/budgets/{budgetId}
@@ -171,6 +171,34 @@ rules_version = '2';
 //     Fields (exact keys):
 //       - prices: map (<= 10000 entries)
 //       - gaps: list (<= 5000 items)
+//       - updatedAt: string (1..64)
+//
+// 15. Collection: /users/{userId}/interestRules/{ruleId}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - accountId: string (1..100)
+//       - categoryId: string (1..100) | null
+//       - annualRateBp: int (1..10000)
+//       - frequency: string ('daily' | 'monthly')
+//       - withholdingTaxBp: int (0..10000)
+//       - balanceCap: int (> 0) | null
+//       - startOn: string (YYYY-MM-DD)
+//       - dayOfMonth: int (1..31)
+//       - nextRunOn: string (YYYY-MM-DD)
+//       - lastRunOn: string (YYYY-MM-DD) | null
+//       - enabled: bool
+//       - createdAt: string (1..64, immutable on update)
+//       - updatedAt: string (1..64)
+//
+// 16. Collection: /users/{userId}/cashbackRules/{ruleId}
+//     Access: read, create, update, delete
+//     Fields (exact keys):
+//       - accountId: string (1..100)
+//       - categoryId: string (1..100) | null
+//       - rateBp: int (1..10000)
+//       - monthlyCap: int (> 0) | null
+//       - enabled: bool
+//       - createdAt: string (1..64, immutable on update)
 //       - updatedAt: string (1..64)
 //
 // ===============================================================
@@ -412,12 +440,12 @@ service cloud.firestore {
         isBoundedString(data.notes, 1000) &&
         isNullableId(data.transferId) &&
         isNullableId(data.feeTransferId) &&
-        data.source is string && data.source in ['manual', 'subscription', 'round_up'] &&
+        data.source is string && data.source in ['manual', 'subscription', 'round_up', 'interest', 'cashback'] &&
         isValidTagIds(data.tagIds) &&
         isTimestampString(data.createdAt) &&
         isTimestampString(data.updatedAt) &&
         // Business logic invariants
-        (data.source != 'subscription' || isDateString(data.occurredOn)) &&
+        ((data.source != 'subscription' && data.source != 'interest') || isDateString(data.occurredOn)) &&
         (data.source != 'round_up' || data.transferId != null);
     }
 
@@ -551,6 +579,56 @@ service cloud.firestore {
         ]) &&
         data.prices is map && data.prices.size() <= 10000 &&
         data.gaps is list && data.gaps.size() <= 5000 &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidInterestRule(data) {
+      return hasExactFields(data, [
+          'accountId',
+          'categoryId',
+          'annualRateBp',
+          'frequency',
+          'withholdingTaxBp',
+          'balanceCap',
+          'startOn',
+          'dayOfMonth',
+          'nextRunOn',
+          'lastRunOn',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isId(data.accountId) &&
+        isNullableId(data.categoryId) &&
+        data.annualRateBp is int && data.annualRateBp >= 1 && data.annualRateBp <= 10000 &&
+        data.frequency is string && data.frequency in ['daily', 'monthly'] &&
+        data.withholdingTaxBp is int && data.withholdingTaxBp >= 0 && data.withholdingTaxBp <= 10000 &&
+        (data.balanceCap == null || (data.balanceCap is int && data.balanceCap > 0)) &&
+        isDateString(data.startOn) &&
+        data.dayOfMonth is int && data.dayOfMonth >= 1 && data.dayOfMonth <= 31 &&
+        isDateString(data.nextRunOn) &&
+        isNullableDateString(data.lastRunOn) &&
+        data.enabled is bool &&
+        isTimestampString(data.createdAt) &&
+        isTimestampString(data.updatedAt);
+    }
+
+    function isValidCashbackRule(data) {
+      return hasExactFields(data, [
+          'accountId',
+          'categoryId',
+          'rateBp',
+          'monthlyCap',
+          'enabled',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isId(data.accountId) &&
+        isNullableId(data.categoryId) &&
+        data.rateBp is int && data.rateBp >= 1 && data.rateBp <= 10000 &&
+        (data.monthlyCap == null || (data.monthlyCap is int && data.monthlyCap > 0)) &&
+        data.enabled is bool &&
+        isTimestampString(data.createdAt) &&
         isTimestampString(data.updatedAt);
     }
 
@@ -699,6 +777,24 @@ service cloud.firestore {
         allow update: if isOwner(userId) &&
           isNonEmptyString(symbol, 50) &&
           isValidPriceHistory(request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      match /interestRules/{ruleId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidInterestRule(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidInterestRule(request.resource.data) &&
+          isCreatedAtUnchanged();
+        allow delete: if isOwner(userId);
+      }
+
+      match /cashbackRules/{ruleId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidCashbackRule(request.resource.data);
+        allow update: if isOwner(userId) &&
+          isValidCashbackRule(request.resource.data) &&
+          isCreatedAtUnchanged();
         allow delete: if isOwner(userId);
       }
     }

@@ -88,6 +88,7 @@ import dev.gavenda.yuuka.auth.IdTokenClaims
 import dev.gavenda.yuuka.data.remote.ApiError
 import dev.gavenda.yuuka.data.remote.FirestoreStore
 import dev.gavenda.yuuka.domain.AppPreferences
+import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
 import dev.gavenda.yuuka.repository.LedgerRepository
 import dev.gavenda.yuuka.repository.SyncRepository
 import dev.gavenda.yuuka.ui.accounts.AccountsScreen
@@ -113,6 +114,7 @@ import dev.gavenda.yuuka.ui.dashboard.DashboardScreen
 import dev.gavenda.yuuka.ui.investments.ActivityScreen
 import dev.gavenda.yuuka.ui.investments.HoldingScreen
 import dev.gavenda.yuuka.ui.investments.InvestmentsScreen
+import dev.gavenda.yuuka.ui.rewards.RewardsScreen
 import dev.gavenda.yuuka.ui.savethechange.SaveTheChangeScreen
 import dev.gavenda.yuuka.ui.settings.SettingsScreen
 import dev.gavenda.yuuka.ui.subscriptions.SubscriptionsScreen
@@ -138,6 +140,8 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
 
     val syncRepository = koinInject<SyncRepository>()
     val ledgerRepository = koinInject<LedgerRepository>()
+    val settings by ledgerRepository.settings.collectAsStateWithLifecycle(initialValue = null)
+    val displayCurrency = settings?.displayCurrency ?: DEFAULT_CURRENCY
     LaunchedEffect(Unit) { runCatching { ledgerRepository.refreshAll() } }
 
     val syncErrorMessage = stringResource(R.string.error_generic)
@@ -205,11 +209,13 @@ fun YuukaApp(onSignOut: () -> Unit, modifier: Modifier = Modifier) {
         entry<Route.Settings> { SettingsScreen(onOpenAccountTypes = { navigator.navigate(Route.AccountTypes) }) }
         entry<Route.AccountTypes> { AccountTypesScreen() }
         entry<Route.SaveTheChange> { SaveTheChangeScreen() }
+        entry<Route.Rewards> { RewardsScreen() }
     }
 
-    val appBarShell = remember(hidden, unsentChanges, isSending, navigator) {
+    val appBarShell = remember(hidden, displayCurrency, unsentChanges, isSending, navigator) {
         AppBarShell(
             amountsHidden = hidden,
+            displayCurrency = displayCurrency,
             unsentChanges = unsentChanges,
             sending = isSending,
             onOpenNavigation = { scope.launch { drawerState.open() } },

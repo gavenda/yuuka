@@ -2,6 +2,7 @@ package dev.gavenda.yuuka.ui.common
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -27,6 +28,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SearchBarScrollBehavior
@@ -50,18 +52,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.gavenda.yuuka.R
+import dev.gavenda.yuuka.domain.DEFAULT_CURRENCY
+import dev.gavenda.yuuka.domain.currencySymbol
 import dev.gavenda.yuuka.domain.formatMonth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -70,6 +84,7 @@ import kotlinx.coroutines.launch
 @Immutable
 class AppBarShell(
     val amountsHidden: Boolean = false,
+    val displayCurrency: String = DEFAULT_CURRENCY,
     val unsentChanges: Int = 0,
     val sending: Boolean = false,
     val onOpenNavigation: () -> Unit = {},
@@ -253,17 +268,73 @@ private fun BackButton() {
     }
 }
 
-/** Masks or reveals every monetary amount on screen at once. */
+/** Masks or reveals every monetary amount on screen at once, showing the user's display currency symbol. */
 @Composable
 fun AmountVisibilityAction() {
     val shell = LocalAppBarShell.current
+    val symbol = remember(shell.displayCurrency) { currencySymbol(shell.displayCurrency) }
+    val description = stringResource(
+        if (shell.amountsHidden) R.string.cd_show_amounts else R.string.cd_hide_amounts,
+    )
+    val contentColor = LocalContentColor.current
+    val slashProgress by animateFloatAsState(
+        targetValue = if (shell.amountsHidden) 1f else 0f,
+        label = "amountVisibilitySlash",
+    )
+    val fontSizeSp = with(LocalDensity.current) {
+        when {
+            symbol.length <= 1 -> 20.dp
+            symbol.length == 2 -> 14.dp
+            symbol.length == 3 -> 10.5.dp
+            else -> 9.dp
+        }.toSp()
+    }
+
     IconButton(onClick = shell.onToggleAmounts) {
-        Icon(
-            painterResource(if (shell.amountsHidden) R.drawable.money_off_48px else R.drawable.attach_money_48px),
-            contentDescription = stringResource(
-                if (shell.amountsHidden) R.string.cd_show_amounts else R.string.cd_hide_amounts,
-            ),
-        )
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clearAndSetSemantics { contentDescription = description }
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    if (slashProgress > 0.01f) {
+                        val start = Offset(size.width * 0.12f, size.height * 0.14f)
+                        val end = Offset(
+                            x = start.x + (size.width * 0.88f - start.x) * slashProgress,
+                            y = start.y + (size.height * 0.88f - start.y) * slashProgress,
+                        )
+                        // Cut a crisp transparent gap through the glyph so the slash reads cleanly on any surface.
+                        drawLine(
+                            color = Color.Black,
+                            start = start,
+                            end = end,
+                            strokeWidth = 4.2.dp.toPx(),
+                            cap = StrokeCap.Butt,
+                            blendMode = BlendMode.Clear,
+                        )
+                        drawLine(
+                            color = contentColor,
+                            start = start,
+                            end = end,
+                            strokeWidth = 1.6.dp.toPx(),
+                            cap = StrokeCap.Butt,
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = symbol,
+                color = contentColor,
+                fontSize = fontSizeSp,
+                lineHeight = fontSizeSp,
+                fontWeight = if (symbol.length <= 1) FontWeight.Normal else FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 

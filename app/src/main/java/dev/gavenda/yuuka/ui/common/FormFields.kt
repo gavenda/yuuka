@@ -117,6 +117,8 @@ fun YuukaTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     /** Leads the value, such as a currency symbol; Material shows it once the field has focus or a value. */
     prefix: String? = null,
+    /** Follows the value, such as a percent sign; Material shows it once the field has focus or a value. */
+    suffix: String? = null,
     /** Non-null shows a trailing clear button whenever there is text to clear. */
     onClear: (() -> Unit)? = null,
 ) {
@@ -132,6 +134,7 @@ fun YuukaTextField(
         label = { Text(label) },
         placeholder = placeholder?.let { { Text(it) } },
         prefix = prefix?.let { { Text(it) } },
+        suffix = suffix?.let { { Text(it) } },
         trailingIcon = if (error != null) {
             { ErrorIcon() }
         } else if (onClear != null && value.isNotEmpty()) {

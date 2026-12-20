@@ -14,6 +14,7 @@ import dev.gavenda.yuuka.di.repositoryModule
 import dev.gavenda.yuuka.di.viewModelModule
 import dev.gavenda.yuuka.repository.SyncRepository
 import dev.gavenda.yuuka.sync.BackgroundSyncWorker
+import dev.gavenda.yuuka.sync.InterestRunner
 import dev.gavenda.yuuka.sync.MarketDataRunner
 import dev.gavenda.yuuka.sync.SubscriptionRunner
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +56,7 @@ class YuukaApplication : Application(), SingletonImageLoader.Factory {
         val auth: AuthManager by inject()
         val sync: SyncRepository by inject()
         val subscriptions: SubscriptionRunner by inject()
+        val interest: InterestRunner by inject()
         val market: MarketDataRunner by inject()
 
         BackgroundSyncWorker.schedule(this)
@@ -73,6 +75,8 @@ class YuukaApplication : Application(), SingletonImageLoader.Factory {
                             .onFailure { Log.w(TAG, "Initial Firestore sync failed", it) }
                         runCatching { subscriptions.runDue() }
                             .onFailure { Log.w(TAG, "Subscription catch-up failed", it) }
+                        runCatching { interest.runDue() }
+                            .onFailure { Log.w(TAG, "Interest catch-up failed", it) }
                         runCatching { market.runAll() }
                             .onFailure { Log.w(TAG, "Market data refresh failed", it) }
                     }

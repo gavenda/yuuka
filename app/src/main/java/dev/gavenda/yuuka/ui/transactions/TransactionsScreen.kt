@@ -138,6 +138,7 @@ internal fun TransactionsScreenContent(
     val transferAddedMessage = stringResource(R.string.transfer_added)
     val transferUpdatedMessage = stringResource(R.string.transfer_updated)
     val roundUpSuffixTemplate = stringResource(R.string.round_up_saved_suffix)
+    val cashbackSuffixTemplate = stringResource(R.string.cashback_earned_suffix)
     val transactionDeletedMessage = stringResource(R.string.transaction_deleted)
     val transferDeletedMessage = stringResource(R.string.transfer_deleted)
     val transferUnavailableMessage = stringResource(R.string.transfer_unavailable)
@@ -424,9 +425,12 @@ internal fun TransactionsScreenContent(
                             SaveResultKind.TRANSFER_ADDED -> transferAddedMessage
                             SaveResultKind.TRANSFER_UPDATED -> transferUpdatedMessage
                         }
-                        val message = result.roundUp?.let { r ->
+                        var message = result.roundUp?.let { r ->
                             roundUpSuffixTemplate.format(base, preferences.formatMoney(r.amount, r.currency), r.accountName)
                         } ?: base
+                        result.cashback?.let { cb ->
+                            message = cashbackSuffixTemplate.format(message, preferences.formatMoney(cb.amount, cb.currency))
+                        }
                         closeForm()
                         // Not waited on: showSnackbar suspends while the message shows, and the busy key
                         // would keep the next form's Save spinning all that while.
@@ -779,9 +783,15 @@ private fun TransactionRowItem(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = secondaryColor,
                                 )
-                                if (transaction.automated) {
+                                val sourceBadgeRes = when (transaction.source) {
+                                    "subscription" -> R.string.automated_badge
+                                    "interest" -> R.string.interest_badge
+                                    "cashback" -> R.string.cashback_badge
+                                    else -> if (transaction.automated) R.string.automated_badge else null
+                                }
+                                if (sourceBadgeRes != null) {
                                     Text(
-                                        stringResource(R.string.automated_badge),
+                                        stringResource(sourceBadgeRes),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.tertiary,
                                     )

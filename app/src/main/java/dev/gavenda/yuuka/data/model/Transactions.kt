@@ -25,8 +25,10 @@ data class Transaction(
     val transferId: String? = null,
     /** Set on the expense a transfer's fee posted: the transfer it was paid for. It goes when the transfer does. */
     val feeTransferId: String? = null,
-    /** Posted by a subscription at 00:00 UTC, so its time of day is not the user's to change. */
+    /** Posted by a scheduled automation (subscription or interest) at 00:00 UTC, so its time of day is not the user's to change. */
     val automated: Boolean = false,
+    /** Origin of the row: `'manual'`, `'subscription'`, `'round_up'`, `'interest'`, or `'cashback'`. */
+    val source: String = "manual",
     /** The tags it wears, in name order. Both legs of a transfer wear the same ones. */
     val tags: List<TransactionTag> = emptyList(),
     /** This account's own balance immediately after the transaction posted. */

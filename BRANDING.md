@@ -112,6 +112,7 @@ She is in a few kinds of place and nowhere else.
 | Category | `Neutral` | Name it, and I'll file every coin under it. |
 | Tag | `Pleased` | Tags don't change my sums. They only help you find things. |
 | Subscription | `Stern` | Another one? I'm keeping a running total, and I'm not impressed. |
+| Interest & Cashback | `Pleased` | Even small earnings add up. Give me the rate and I'll count every centavo. |
 
 **About.** The last thing in Settings, with no card and no heading: her `Gentle` face at 96, a speech bubble beside it with her line, and "yuuka" with the version underneath. Under the version are two plain lines in the third person: "Kept by Yuuka, the Seminar's accountant", with her name alone in `primary`, and, quieter, "Character design by Owa, illustration by Paruru, from Blue Archive" with Owa in `secondary` and Paruru in `tertiary`. On 14 March the bubble says "It's my birthday today. A month within budget would be present enough." instead. Her speech bubble (`SpeechBubble`) is used only here, at the end of the transaction list and the investment activity, and in the form for a new transaction, account, category, tag or subscription.
 
@@ -124,7 +125,7 @@ Eight faces are cut, and a new empty state picks from them first. The source num
 | `Stern` | A frown | 5 | Budget, with no categories to budget; a new subscription's form |
 | `Worried` | Brows up, mouth open | 6 | The web's sign-in failure card, which Android has no screen for, so only the web ships it |
 | `Gentle` | A slight smile | 7 | Subscriptions, with none yet; About |
-| `Pleased` | A smile, eyes open | 13 | Tags, with none yet, and a new tag's form |
+| `Pleased` | A smile, eyes open | 13 | Tags and Interest & Cashback, with none yet, and a new tag or reward rule's form |
 | `Uneasy` | A wavering mouth | 15 | Transactions, with nothing matching |
 | `Asleep` | Eyes closed and calm | 99 | The end of the transaction list and the investment activity |
 

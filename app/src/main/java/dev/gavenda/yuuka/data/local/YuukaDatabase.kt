@@ -24,14 +24,16 @@ import dev.gavenda.yuuka.data.local.entity.*
         PayeeEntity::class,
         RoundUpRuleEntity::class,
         SubscriptionEntity::class,
+        InterestRuleEntity::class,
+        CashbackRuleEntity::class,
         SecurityEntity::class,
         TradeEntity::class,
         StockPriceEntity::class,
         StockPriceGapEntity::class,
         FundProviderEntity::class,
     ],
-    // 21: Normalized Room entities (dropped denormalized names/colors/balances/counts).
-    version = 21,
+    // 22: Add interest_rules and cashback_rules tables for Interest & Cashback automations.
+    version = 22,
     exportSchema = false,
 )
 abstract class YuukaDatabase : RoomDatabase() {
@@ -46,5 +48,7 @@ abstract class YuukaDatabase : RoomDatabase() {
     abstract fun payeeDao(): PayeeDao
     abstract fun roundUpRuleDao(): RoundUpRuleDao
     abstract fun subscriptionDao(): SubscriptionDao
+    abstract fun interestRuleDao(): InterestRuleDao
+    abstract fun cashbackRuleDao(): CashbackRuleDao
     abstract fun investmentDao(): InvestmentDao
 }
